@@ -4,7 +4,7 @@
 
 ---
 
-## Quick Install / نصب سریع روی سرور
+## quick Install / نصب سریع روی سرور
 
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/VahidDashtbani/fastasiapanel/main/install.sh)
