@@ -526,10 +526,31 @@ ssl_menu() {
         pause_key
         ;;
       2)
-        local ip webport=""
-        ip=$(server_ip)
-        if [[ -z "${ip}" ]]; then
-          LOGE "Could not detect public IPv4."
+        local detected_ip="" ip="" confirm_ip="" webport=""
+        detected_ip=$(server_ip)
+        if [[ -n "${detected_ip}" ]]; then
+          read -rp "Detected server IP is ${detected_ip}. Are you sure this is your server address? [Y/n]: " confirm_ip </dev/tty
+          case "${confirm_ip,,}" in
+            ""|y|yes)
+              ip="${detected_ip}"
+              ;;
+            n|no)
+              read -rp "Enter your correct server IPv4 address: " ip </dev/tty
+              ip="${ip// /}"
+              ;;
+            *)
+              LOGE "Invalid input. Please enter y or n."
+              pause_key
+              continue
+              ;;
+          esac
+        else
+          LOGW "Could not auto-detect public IPv4."
+          read -rp "Enter your server IPv4 address: " ip </dev/tty
+          ip="${ip// /}"
+        fi
+        if [[ ! "${ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+          LOGE "Invalid IPv4 address: ${ip}"
           pause_key
           continue
         fi
