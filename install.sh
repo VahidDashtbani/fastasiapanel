@@ -392,7 +392,7 @@ setup_ssl_certificate() {
         log_info "Issuing Let's Encrypt certificate for ${SSL_DOMAIN}..."
         "${acme_bin}" --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
         if "${acme_bin}" --issue -d "${SSL_DOMAIN}" --standalone --httpport 80 --force; then
-            "${acme_bin}" --install-cert -d "${SSL_DOMAIN}" \
+            "${acme_bin}" --installcert --force -d "${SSL_DOMAIN}" \
                 --key-file "${cert_dir}/privkey.pem" \
                 --fullchain-file "${cert_dir}/fullchain.pem" \
                 --reloadcmd "systemctl restart ${APP_NAME}"
@@ -406,7 +406,7 @@ setup_ssl_certificate() {
         log_info "Issuing short-lived IP certificate for ${SERVER_IP}..."
         "${acme_bin}" --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
         if "${acme_bin}" --issue -d "${SERVER_IP}" --standalone --httpport 80 --certificate-profile shortlived --days 6 --force; then
-            "${acme_bin}" --install-cert -d "${SERVER_IP}" \
+            "${acme_bin}" --installcert --force -d "${SERVER_IP}" \
                 --key-file "${cert_dir}/privkey.pem" \
                 --fullchain-file "${cert_dir}/fullchain.pem" \
                 --reloadcmd "systemctl restart ${APP_NAME}"
@@ -468,6 +468,10 @@ FAP_ADMIN_PASSWORD=${ADMIN_PASS}
 FAP_SECURE_COOKIES=${ssl_enabled}
 EOF
     chmod 600 "${ENV_FILE}"
+    if [[ -d "${CONFIG_DIR}/cert" ]]; then
+        chmod 750 "${CONFIG_DIR}/cert"
+        chmod 640 "${CONFIG_DIR}/cert/"*.pem 2>/dev/null || true
+    fi
 
     set -a
     # shellcheck disable=SC1090

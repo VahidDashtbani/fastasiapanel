@@ -453,6 +453,37 @@ install_acme_if_needed() {
   curl -fsSL https://get.acme.sh | sh
 }
 
+apply_panel_tls_env() {
+  local cert_file="$1"
+  local key_file="$2"
+  local domain_val="${3:-}"
+  local env_file="/etc/fastasiapanel/fastasiapanel.env"
+  local svc_user
+  svc_user="$(systemctl show -p User fastasiapanel --value 2>/dev/null || true)"
+  if [[ -n "${svc_user}" && "${svc_user}" != "root" ]] && id -u "${svc_user}" >/dev/null 2>&1; then
+    chown -R "${svc_user}:${svc_user}" /etc/fastasiapanel/cert 2>/dev/null || true
+  fi
+  chmod 750 /etc/fastasiapanel/cert "$(dirname "${cert_file}")" 2>/dev/null || true
+  chmod 600 "${key_file}"
+  chmod 644 "${cert_file}"
+
+  if [[ -f "${env_file}" ]]; then
+    grep -vE '^(FAP_TLS_CERT|FAP_TLS_KEY|FAP_SECURE_COOKIES)=' "${env_file}" > "${env_file}.tmp" || true
+    {
+      cat "${env_file}.tmp"
+      echo "FAP_TLS_CERT=${cert_file}"
+      echo "FAP_TLS_KEY=${key_file}"
+      echo "FAP_SECURE_COOKIES=true"
+    } > "${env_file}"
+    rm -f "${env_file}.tmp"
+    if [[ -n "${domain_val}" ]]; then
+      sed -i "s|^FAP_PUBLIC_HOST=.*|FAP_PUBLIC_HOST=${domain_val}|" "${env_file}"
+    fi
+    chmod 600 "${env_file}"
+  fi
+  systemctl restart "${SERVICE_NAME:-fastasiapanel}"
+}
+
 ssl_menu() {
   while true; do
     echo ""
@@ -460,10 +491,11 @@ ssl_menu() {
     echo "1) Issue SSL for Domain (standalone HTTP-01)"
     echo "2) Issue short-lived SSL for Server IPv4"
     echo "3) Force renew existing domain certificate"
-    echo "4) List certificates in /root/cert"
+    echo "4) List installed certificates"
+    echo "5) Disable SSL on panel (revert to HTTP)"
     echo "0) Back"
     local opt=""
-    read -rp "Select option [0-4]: " opt </dev/tty
+    read -rp "Select option [0-5]: " opt </dev/tty
     case "${opt}" in
       1)
         local domain="" webport=""
@@ -482,16 +514,12 @@ ssl_menu() {
           continue
         fi
         install_acme_if_needed || { pause_key; continue; }
-        mkdir -p "/root/cert/${domain}"
+        local cert_dir="/etc/fastasiapanel/cert/${domain}"
+        mkdir -p "${cert_dir}"
         "${HOME}/.acme.sh/acme.sh" --set-default-ca --server letsencrypt --force
-        if "${HOME}/.acme.sh/acme.sh" --issue -d "${domain}" --standalone --httpport "${webport}" --force && \
-           "${HOME}/.acme.sh/acme.sh" --installcert --force -d "${domain}" \
-             --key-file "/root/cert/${domain}/privkey.pem" \
-             --fullchain-file "/root/cert/${domain}/fullchain.pem" \
-             --reloadcmd "systemctl restart ${SERVICE_NAME}"; then
-          chmod 600 "/root/cert/${domain}/privkey.pem"
-          chmod 644 "/root/cert/${domain}/fullchain.pem"
-          LOGI "SSL installed at /root/cert/${domain}/"
+        if "${HOME}/.acme.sh/acme.sh" --issue -d "${domain}" --standalone --httpport "${webport}" --force &&            "${HOME}/.acme.sh/acme.sh" --installcert --force -d "${domain}"              --key-file "${cert_dir}/privkey.pem"              --fullchain-file "${cert_dir}/fullchain.pem"              --reloadcmd "systemctl restart ${SERVICE_NAME:-fastasiapanel}"; then
+          apply_panel_tls_env "${cert_dir}/fullchain.pem" "${cert_dir}/privkey.pem" "${domain}"
+          LOGI "SSL installed and active on panel: https://${domain}"
         else
           LOGE "Certificate issuance/installation failed."
         fi
@@ -513,16 +541,12 @@ ssl_menu() {
           continue
         fi
         install_acme_if_needed || { pause_key; continue; }
-        mkdir -p "/root/cert/ip"
+        local cert_dir="/etc/fastasiapanel/cert/ip"
+        mkdir -p "${cert_dir}"
         "${HOME}/.acme.sh/acme.sh" --set-default-ca --server letsencrypt --force
-        if "${HOME}/.acme.sh/acme.sh" --issue -d "${ip}" --standalone --server letsencrypt --certificate-profile shortlived --days 6 --httpport "${webport}" --force && \
-           "${HOME}/.acme.sh/acme.sh" --installcert --force -d "${ip}" \
-             --key-file "/root/cert/ip/privkey.pem" \
-             --fullchain-file "/root/cert/ip/fullchain.pem" \
-             --reloadcmd "systemctl restart ${SERVICE_NAME}"; then
-          chmod 600 "/root/cert/ip/privkey.pem"
-          chmod 644 "/root/cert/ip/fullchain.pem"
-          LOGI "Short-lived IP certificate installed at /root/cert/ip/"
+        if "${HOME}/.acme.sh/acme.sh" --issue -d "${ip}" --standalone --server letsencrypt --certificate-profile shortlived --days 6 --httpport "${webport}" --force &&            "${HOME}/.acme.sh/acme.sh" --installcert --force -d "${ip}"              --key-file "${cert_dir}/privkey.pem"              --fullchain-file "${cert_dir}/fullchain.pem"              --reloadcmd "systemctl restart ${SERVICE_NAME:-fastasiapanel}"; then
+          apply_panel_tls_env "${cert_dir}/fullchain.pem" "${cert_dir}/privkey.pem" "${ip}"
+          LOGI "Short-lived IP SSL installed and active on panel: https://${ip}"
         else
           LOGE "Failed to issue IP certificate."
         fi
@@ -540,10 +564,15 @@ ssl_menu() {
         fi
         ;;
       4)
-        if [[ -d /root/cert ]]; then
-          ls -la /root/cert
-        else
-          LOGW "No /root/cert directory found."
+        ls -la /etc/fastasiapanel/cert /root/cert 2>/dev/null || LOGW "No certificate directory found."
+        pause_key
+        ;;
+      5)
+        local env_file="/etc/fastasiapanel/fastasiapanel.env"
+        if [[ -f "${env_file}" ]]; then
+          sed -i 's|^FAP_TLS_CERT=.*|FAP_TLS_CERT=|; s|^FAP_TLS_KEY=.*|FAP_TLS_KEY=|; s|^FAP_SECURE_COOKIES=.*|FAP_SECURE_COOKIES=false|' "${env_file}"
+          systemctl restart "${SERVICE_NAME:-fastasiapanel}"
+          LOGI "SSL disabled; panel reverted to HTTP."
         fi
         pause_key
         ;;
