@@ -264,8 +264,10 @@ show_logs_menu() {
 
 show_settings() {
   load_env
-  local ip
-  ip=$(server_ip)
+  local ip="${FAP_PUBLIC_HOST:-}"
+  if [[ -z "${ip}" ]]; then
+    ip=$(server_ip)
+  fi
   local port="${FAP_PORT:-}"
   if [[ -z "${port}" && -n "${FAP_LISTEN:-}" ]]; then
     port="${FAP_LISTEN##*:}"
@@ -295,8 +297,12 @@ show_settings() {
   fi
   echo -e "  Admin Username : ${YELLOW}${user}${NC}"
   echo -e "  Admin Password : ${YELLOW}${pass}${NC}"
+  local proto="http"
+  if [[ -n "${FAP_TLS_CERT:-}" && -n "${FAP_TLS_KEY:-}" && -s "${FAP_TLS_CERT}" && -s "${FAP_TLS_KEY}" ]]; then
+    proto="https"
+  fi
   if [[ -n "${ip}" ]]; then
-    echo -e "  Panel URL      : ${GREEN}http://${ip}:${port}${base}/${NC}"
+    echo -e "  Panel URL      : ${GREEN}${proto}://${ip}:${port}${base}/${NC}"
   fi
   echo -e "${CYAN}========================================================${NC}"
 }

@@ -403,6 +403,25 @@ setup_ssl_certificate() {
             log_warn "Failed to issue domain certificate (ensure port 80 is free and DNS points to ${SERVER_IP}). Falling back to HTTP."
         fi
     elif [[ "${ssl_choice}" == "3" ]]; then
+        local confirm_ip="" manual_ip=""
+        tty_read "Detected server IP is ${SERVER_IP}. Are you sure this is your server address? [Y/n]: " confirm_ip "Y"
+        case "${confirm_ip,,}" in
+            ""|y|yes) ;;
+            n|no)
+                tty_read "Enter your correct server IPv4 address: " manual_ip ""
+                manual_ip="${manual_ip// /}"
+                if [[ "${manual_ip}" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+                    SERVER_IP="${manual_ip}"
+                else
+                    log_warn "Invalid IPv4 address (${manual_ip}); falling back to HTTP."
+                    return 0
+                fi
+                ;;
+            *)
+                log_warn "Invalid confirmation input; falling back to HTTP."
+                return 0
+                ;;
+        esac
         log_info "Issuing short-lived IP certificate for ${SERVER_IP}..."
         "${acme_bin}" --set-default-ca --server letsencrypt >/dev/null 2>&1 || true
         if "${acme_bin}" --issue -d "${SERVER_IP}" --standalone --httpport 80 --certificate-profile shortlived --days 6 --force; then
@@ -516,6 +535,7 @@ LimitNOFILE=1048576
 WantedBy=multi-user.target
 EOF
 
+    if id -u "${APP_USER:-fastasiapanel}" >/dev/null 2>&1 && [[ -d "${CONFIG_DIR}/cert" ]]; then chown -R "${APP_USER:-fastasiapanel}:${APP_USER:-fastasiapanel}" "${CONFIG_DIR}/cert"; fi
     systemctl daemon-reload
     systemctl enable "${APP_NAME}" >/dev/null 2>&1
     systemctl restart "${APP_NAME}"
