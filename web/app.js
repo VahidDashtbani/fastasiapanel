@@ -298,22 +298,13 @@
           '<div class="dash-banner-left">' +
           '<div>' +
           '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
-          '<div class="card traffic-chart-card" style="margin-top:14px">' +
-          '<div class="traffic-head">' +
-          '<div><strong>Live Bandwidth Throughput Chart</strong><div class="muted" style="font-size:12px">Samples: ' + trafficHistory.length + ' · Download & Upload</div></div>' +
-          '<div class="traffic-legend num">' +
-          '<span><i class="lg-dot down"></i>Download: ' + esc(fmtBytes(sys.net_down_speed || 0)) + '/s</span>' +
-          '<span><i class="lg-dot up"></i>Upload: ' + esc(fmtBytes(sys.net_up_speed || 0)) + '/s</span>' +
-          '</div>' +
-          '</div>' +
-          renderTrafficChartSvg() +
-          '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
           '<span class="dot ' + (s.xray_running ? 'ok' : '') + '"></span>' +
-          '<strong style="font-size:15.5px">Xray Core Command Center</strong>' +
+          '<strong style="font-size:16px">Xray Core Command Center</strong>' +
           coreBadge +
           '</div>' +
-          '<div class="dash-banner-meta" style="margin-top:6px">' +
+          '<div class="dash-banner-meta" style="margin-top:8px">' +
           '<span class="dash-pill num">Core: ' + esc(s.xray_version || '-') + '</span>' +
+          '<span class="dash-pill num">Online: ' + (s.online || 0) + ' / ' + s.clients + '</span>' +
           '<span class="dash-pill num">CPU: ' + ((sys.cpu || 0).toFixed(1)) + '%</span>' +
           '<span class="dash-pill num">RAM: ' + memPct.toFixed(1) + '%</span>' +
           '<span class="dash-pill num">Uptime: ' + fmtUptime(s.uptime) + '</span>' +
@@ -321,8 +312,9 @@
           '</div>' +
           '</div>' +
           '<div class="dash-quick">' +
+          '<button type="button" class="btn sm" data-go="inbounds">+ New Inbound</button>' +
           '<button type="button" class="btn sec sm" data-go="clients">Clients (' + s.clients + ')</button>' +
-          '<button type="button" class="btn sec sm" data-go="inbounds">Inbounds (' + s.inbounds + ')</button>' +
+          '<button type="button" class="btn sec sm" data-go="outbounds">Outbounds (' + (s.outbounds || 0) + ')</button>' +
           '<button type="button" class="btn sec sm" data-go="logs">Live Logs</button>' +
           '</div>' +
           '</div>' +
@@ -333,11 +325,21 @@
           statCard('Server Network', '<span class="num" style="font-size:15px">' + netSpd + '</span>', '<span class="num">' + netTot + '</span>') +
           '</div>' +
           '<div class="cards">' +
-          statCard('Xray Core Status', '<span class="dot ' + (s.xray_running ? 'ok' : '') + '"></span>' + (s.xray_running ? 'Running' : 'Stopped'), esc(s.xray_version || '') + (s.xray_error ? '<br><span style="color:#e5484d;font-size:12px;word-break:break-word">' + esc(String(s.xray_error).slice(0, 300)) + '</span>' : '')) +
+          statCard('Xray Core Status', '<span class="dot ' + (s.xray_running ? 'ok' : '') + '"></span>' + (s.xray_running ? 'Running' : 'Stopped'), esc(s.xray_version || '') + (s.xray_error ? '<br><span style="color:#f87171;font-size:12px;word-break:break-word">' + esc(String(s.xray_error).slice(0, 300)) + '</span>' : '')) +
           statCard('Inbounds / Outbounds', '<span class="num">' + s.inbounds + ' / ' + (s.outbounds || 0) + '</span>', 'Routing Rules: <span class="num">' + (s.routing_rules || 0) + '</span>') +
           statCard('Clients (Online / Active)', '<span class="num">' + (s.online || 0) + ' / ' + s.active + '</span>', 'Total Clients: <span class="num">' + s.clients + '</span>') +
           statCard('Total Client Traffic', '<span class="num">' + fmtBytes(s.up + s.down) + '</span>', '↑ ' + fmtBytes(s.up) + ' · ↓ ' + fmtBytes(s.down)) +
           statCard('Panel Uptime', fmtUptime(s.uptime), 'DB: ' + esc(s.db_type) + ' · v' + esc(s.version)) +
+          '</div>' +
+          '<div class="card traffic-chart-card">' +
+          '<div class="traffic-head">' +
+          '<div><strong>Live Bandwidth Throughput</strong><div class="muted" style="font-size:12px">Samples: ' + trafficHistory.length + ' · 3s interval</div></div>' +
+          '<div class="traffic-legend num">' +
+          '<span><i class="lg-dot down"></i>Download: ' + esc(fmtBytes(sys.net_down_speed || 0)) + '/s</span>' +
+          '<span><i class="lg-dot up"></i>Upload: ' + esc(fmtBytes(sys.net_up_speed || 0)) + '/s</span>' +
+          '</div>' +
+          '</div>' +
+          renderTrafficChartSvg() +
           '</div>';
         view.querySelectorAll('[data-go]').forEach(function (btn) {
           btn.addEventListener('click', function () {
@@ -389,16 +391,15 @@
       var activeCount = clients.filter(function (c) { return c.enable; }).length;
       var fbCount = (o.fallbacks || []).length;
       html += '<tr>' +
-        '<td><button class="switch sm ' + (ib.enable ? 'on' : '') + '" data-act="toggle" data-id="' + esc(ib.id) + '" aria-label="Toggle"></button></td>' +
-        '<td><b>' + esc(ib.remark || ib.tag) + '</b><span class="comment-sub">' + esc(ib.tag) + '</span></td>' +
-        '<td><span class="tag">' + esc(ib.protocol.toUpperCase()) + '</span></td>' +
-        '<td><span class="tag soft">' + esc((o.network || 'tcp').toUpperCase()) + '</span> ' +
+        '<td data-label="Status"><button class="switch sm ' + (ib.enable ? 'on' : '') + '" data-act="toggle" data-id="' + esc(ib.id) + '" aria-label="Toggle"></button></td>' +
+        '<td data-label="Inbound"><b>' + esc(ib.remark || ib.tag) + '</b><span class="comment-sub mono">' + esc(ib.tag) + '</span></td>' +
+        '<td data-label="Protocol"><span class="tag">' + esc(ib.protocol.toUpperCase()) + '</span></td>' +
+        '<td data-label="Transport"><span class="tag soft">' + esc((o.network || 'tcp').toUpperCase()) + '</span> ' +
         (o.security && o.security !== 'none' ? '<span class="tag ok">' + esc(o.security.toUpperCase()) + '</span> ' : '') +
         (fbCount ? '<span class="tag warn">' + fbCount + ' FB</span>' : '') + '</td>' +
-        '<td class="num">' + esc(ib.listen || '0.0.0.0') + ':' + ib.port + '</td>' +
-        '<td class="num">' + activeCount + ' / ' + clients.length + '</td>' +
-        '<td class="num">' + fmtBytes((ib.up || 0) + (ib.down || 0)) + '</td>' +
-        '<td>'+ '</td>' +
+        '<td data-label="Listen : Port" class="num">' + esc(ib.listen || '0.0.0.0') + ':' + ib.port + '</td>' +
+        '<td data-label="Clients" class="num">' + activeCount + ' / ' + clients.length + '</td>' +
+        '<td data-label="Traffic" class="num">' + fmtBytes((ib.up || 0) + (ib.down || 0)) + '</td>' +
         '<td><div class="row-actions">' +
         '<button class="icon-btn" data-act="add-client" data-id="' + esc(ib.id) + '">+ Client</button>' +
         '<button class="icon-btn" data-act="view-clients" data-id="' + esc(ib.id) + '">Clients</button>' +
@@ -453,7 +454,20 @@
       return;
     }
 
-    var html = '<div class="card" style="overflow-x:auto"><table><thead><tr>' +
+    var onlineCnt = 0, activeCnt = 0, totTraffic = 0;
+    rows.forEach(function (item) {
+      if (item.c.online) onlineCnt++;
+      if (item.c.enable) activeCnt++;
+      totTraffic += (item.c.up || 0) + (item.c.down || 0);
+    });
+
+    var html = '<div class="dash-banner-meta" style="margin-bottom:2px">' +
+      '<span class="dash-pill num">Showing: <b>' + rows.length + '</b></span>' +
+      '<span class="dash-pill num"><span class="dot ok"></span>Online: <b>' + onlineCnt + '</b></span>' +
+      '<span class="dash-pill num">Active: <b>' + activeCnt + '</b></span>' +
+      '<span class="dash-pill num">Total Traffic: <b>' + fmtBytes(totTraffic) + '</b></span>' +
+      '</div>' +
+      '<div class="card" style="overflow-x:auto"><table><thead><tr>' +
       '<th>Status</th><th>Email / Name</th><th>Inbound</th><th>Traffic Usage</th><th>Speed</th><th>Expiry</th><th>Limits / Quota</th><th>Actions</th>' +'</tr></thead><tbody>';
 
     rows.forEach(function (item) {
@@ -476,13 +490,13 @@
       if (gn) limits.push('Group: ' + gn);
 
       html += '<tr>' +
-        '<td><button class="switch sm ' + (c.enable ? 'on' : '') + '" data-act="toggle-client" data-cid="' + esc(c.id) + '"></button></td>' +
-        '<td><span class="dot ' + (c.online ? 'ok' : '') + '" title="' + (c.online ? 'Online' : 'Offline') + '"></span><b>' + esc(c.email) + '</b>' + (c.comment ? '<span class="comment-sub">' + esc(c.comment) + '</span>' : '') + '</td>' +
-        '<td><span class="tag soft">' + esc(ib.remark || ib.tag) + ' (' + esc(ib.protocol.toUpperCase()) + ')</span></td>' +
-        '<td data-label=\"Traffic Usage\">' + usage + '</td>' +
+        '<td data-label="Status"><button class="switch sm ' + (c.enable ? 'on' : '') + '" data-act="toggle-client" data-cid="' + esc(c.id) + '"></button></td>' +
+        '<td data-label="Client"><span class="dot ' + (c.online ? 'ok' : '') + '" title="' + (c.online ? 'Online' : 'Offline') + '"></span><b>' + esc(c.email) + '</b>' + (c.comment ? '<span class="comment-sub">' + esc(c.comment) + '</span>' : '') + '</td>' +
+        '<td data-label="Inbound"><span class="tag soft">' + esc(ib.remark || ib.tag) + ' (' + esc(ib.protocol.toUpperCase()) + ')</span></td>' +
+        '<td data-label="Traffic Usage">' + usage + '</td>' +
         renderClientSpeedCell(c) +
-        '<td><span class="tag ' + ex.cls + '">' + ex.text + '</span></td>' +
-        '<td>' + (limits.length ? '<span class="tag soft">' + esc(limits.join(' · ')) + '</span>' : '<span class="tag soft">-</span>') + '</td>' +
+        '<td data-label="Expiry"><span class="tag ' + ex.cls + '">' + ex.text + '</span></td>' +
+        '<td data-label="Limits">' + (limits.length ? '<span class="tag soft">' + esc(limits.join(' · ')) + '</span>' : '<span class="tag soft">-</span>') + '</td>' +
         '<td><div class="row-actions">' +
         '<button class="icon-btn" data-act="qr" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '">QR</button>' +
         '<button class="icon-btn" data-act="copy" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '">Link</button>' +
@@ -644,7 +658,7 @@
       opt('http', 'HTTP Proxy', proto) +
       opt('dokodemo-door', 'Dokodemo-door', proto) +
       '</select></label>' +
-      '<label>Port<input class="ltr" name="port" type="number" min="1" max="65535" value="' + (ib ? ib.port : '') + '" required></label>' +
+      '<label>Port<div style="display:flex;gap:6px;margin-top:5px;"><input style="margin-top:0;" class="ltr" name="port" type="number" min="1" max="65535" value="' + (ib ? ib.port : '') + '" required><button type="button" class="btn sec sm" id="genPortBtn" title="Pick unused random port" style="flex-shrink:0;">Random</button></div></label>' +
       '<label>Listen IP<input class="ltr" name="listen" placeholder="0.0.0.0" value="' + esc(ib ? ib.listen : '') + '"></label>' +
       '<label data-when="protocol=shadowsocks">Encryption Method<select name="ss_method">' +
       opt('chacha20-ietf-poly1305', 'chacha20-ietf-poly1305', o.ss_method) +
@@ -797,8 +811,24 @@
         renderInbounds(true);
       }).catch(function (e) { setErr(e.message); });
     });
+    var genPortBtn = document.getElementById('genPortBtn');
+    if (genPortBtn) {
+      genPortBtn.addEventListener('click', function () {
+        var used = {};
+        (state.inbounds || []).forEach(function (item) { used[item.port] = true; });
+        var cand = 20000 + Math.floor(Math.random() * 38000);
+        for (var i = 0; i < 50 && used[cand]; i++) cand = 20000 + Math.floor(Math.random() * 38000);
+        form.elements.port.value = cand;
+      });
+    }
     syncInboundForm(form);
-    form.addEventListener('change', function () { syncInboundForm(form); });
+    form.addEventListener('change', function () {
+      syncInboundForm(form);
+      if (form.elements.security.value === 'reality') {
+        if (!form.elements.r_dest.value.trim()) form.elements.r_dest.value = 'www.microsoft.com:443';
+        if (!form.elements.r_sni.value.trim()) form.elements.r_sni.value = 'www.microsoft.com';
+      }
+    });
   }
 
   function flowAllowed(ib) {
@@ -840,18 +870,33 @@
       groupOpts += '<option value="' + esc(g.id) + '"' + (c && c.quota_group === g.id ? ' selected' : '') + '>' + esc(g.name) + ' (' + fmtBytes(g.total_bytes) + ')</option>';
     });
 
+    var defaultFlow = c ? c.flow : ((targetIb && (targetIb.options || {}).security === 'reality') ? 'xtls-rprx-vision' : '');
     var body = '<div class="grid2">' +
       ibSelectHTML +
-      '<label>Email / Client Name<input class="ltr" name="email" value="' + esc(c ? c.email : '') + '" required></label>' +
+      '<label>Email / Client Name<div style="display:flex;gap:6px;margin-top:5px;"><input style="margin-top:0;" class="ltr" name="email" value="' + esc(c ? c.email : '') + '" required><button type="button" class="btn sec sm" id="genClientEmailBtn" title="Generate random username" style="flex-shrink:0;">Random</button></div></label>' +
       (!c ? '<label>Bulk Count<input class="ltr" name="bulk_count" type="number" min="1" max="200" value="1"></label>' :
         '<label>Subscription ID<input class="ltr" name="sub_id" value="' + esc(c.sub_id || '') + '"></label>') +
-      '<label>Traffic Limit (GB)<input class="ltr" name="gb" type="number" min="0" step="0.1" placeholder="0 = Unlimited" value="' + gb + '"></label>' +
-      '<label>Expiry Duration (Days)<input class="ltr" name="days" type="number" min="0" placeholder="0 = Unlimited" value="' + expDays + '"></label>' +
+      '<label>Traffic Limit (GB)<input class="ltr" name="gb" type="number" min="0" step="0.1" placeholder="0 = Unlimited" value="' + gb + '">' +
+        '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">' +
+        '<button type="button" class="icon-btn" data-preset-gb="0">∞</button>' +
+        '<button type="button" class="icon-btn" data-preset-gb="10">10G</button>' +
+        '<button type="button" class="icon-btn" data-preset-gb="30">30G</button>' +
+        '<button type="button" class="icon-btn" data-preset-gb="50">50G</button>' +
+        '<button type="button" class="icon-btn" data-preset-gb="100">100G</button>' +
+        '</div></label>' +
+      '<label>Expiry Duration (Days)<input class="ltr" name="days" type="number" min="0" placeholder="0 = Unlimited" value="' + expDays + '">' +
+        '<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px;">' +
+        '<button type="button" class="icon-btn" data-preset-days="0">∞</button>' +
+        '<button type="button" class="icon-btn" data-preset-days="30">30d</button>' +
+        '<button type="button" class="icon-btn" data-preset-days="60">60d</button>' +
+        '<button type="button" class="icon-btn" data-preset-days="90">90d</button>' +
+        '<button type="button" class="icon-btn" data-preset-days="180">180d</button>' +
+        '</div></label>' +
       '<label>IP Limit<input class="ltr" name="limit_ip" type="number" min="0" value="' + (c ? c.limit_ip : 0) + '"></label>' +
       '<label>Auto Reset Traffic (Days)<input class="ltr" name="reset" type="number" min="0" value="' + (c ? c.reset : 0) + '"></label>' +
       '<label>Shared Quota Group<select name="quota_group">' + groupOpts + '</select></label>' +
       '<label>Device Lock (HWID)<input class="ltr" name="hwid" value="' + esc(c ? c.hwid || '' : '') + '"></label>' +
-      '<label class="span2" id="flowField" ' + (flowAllowed(targetIb) ? '' : 'hidden') + '>Flow<select name="flow">' + opt('', 'None', c ? c.flow : '') + opt('xtls-rprx-vision', 'xtls-rprx-vision', c ? c.flow : '') + '</select></label>' +
+      '<label class="span2" id="flowField" ' + (flowAllowed(targetIb) ? '' : 'hidden') + '>Flow<select name="flow">' + opt('', 'None', defaultFlow) + opt('xtls-rprx-vision', 'xtls-rprx-vision', defaultFlow) + '</select></label>' +
       '<label class="span2">Comment<input name="comment" value="' + esc(c ? c.comment : '') + '"></label>' +
       '<label class="span2"><input name="start_first" type="checkbox"' + (startAfterFirst ? ' checked' : '') + '> Start expiry timer on first connection</label>' +
       '<label class="span2"><input name="enable" type="checkbox"' + (!c || c.enable ? ' checked' : '') + '> Enable Client</label>' +
@@ -891,10 +936,33 @@
       }).catch(function (e) { setErr(e.message); });
     });
 
+    var genEmailBtn = document.getElementById('genClientEmailBtn');
+    if (genEmailBtn) {
+      genEmailBtn.addEventListener('click', function () {
+        var rnd = Math.random().toString(36).slice(2, 8);
+        form.elements.email.value = 'user_' + rnd;
+      });
+    }
+    form.querySelectorAll('[data-preset-gb]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var v = b.getAttribute('data-preset-gb');
+        form.elements.gb.value = v === '0' ? '' : v;
+      });
+    });
+    form.querySelectorAll('[data-preset-days]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var v = b.getAttribute('data-preset-days');
+        form.elements.days.value = v === '0' ? '' : v;
+      });
+    });
     if (form.elements.inbound_id) {
       form.elements.inbound_id.addEventListener('change', function (e) {
         var selIb = findInbound(e.target.value);
-        document.getElementById('flowField').hidden = !flowAllowed(selIb);
+        var allowed = flowAllowed(selIb);
+        document.getElementById('flowField').hidden = !allowed;
+        if (allowed && selIb && (selIb.options || {}).security === 'reality' && !form.elements.flow.value) {
+          form.elements.flow.value = 'xtls-rprx-vision';
+        }
       });
     }
   }
@@ -1003,16 +1071,16 @@
         var endpoint = esc((o.address || o.server || '') + (o.port ? ':' + o.port : ''));
         return (
           '<tr>' +
-            '<td><button class="switch sm ' + (o.enable !== false ? 'on' : '') + '" data-act="toggle-outbound" data-oid="' + oid + '"></button></td>' +
-            '<td><span class="tag">' + tag + '</span>' + remark + '</td>' +
-            '<td>' + proto + '</td>' +
-            '<td class="ltr">' + (endpoint || '-') + '</td>' +
-            '<td data-ob-health="' + oid + '">' + formatOutboundHealthBadge(rawId) + '</td>' +
-            '<td style="text-align:right;white-space:nowrap">' +
+            '<td data-label="Status"><button class="switch sm ' + (o.enable !== false ? 'on' : '') + '" data-act="toggle-outbound" data-oid="' + oid + '"></button></td>' +
+            '<td data-label="Tag"><span class="tag">' + tag + '</span>' + remark + '</td>' +
+            '<td data-label="Protocol"><span class="tag soft">' + proto + '</span></td>' +
+            '<td data-label="Endpoint" class="ltr num">' + (endpoint || '-') + '</td>' +
+            '<td data-label="Health" data-ob-health="' + oid + '">' + formatOutboundHealthBadge(rawId) + '</td>' +
+            '<td style="text-align:right;white-space:nowrap"><div class="row-actions" style="justify-content:flex-end">' +
               '<button class="icon-btn" data-act="test-outbound" data-oid="' + oid + '">Test</button> ' +
               '<button class="icon-btn" data-act="edit-outbound" data-oid="' + oid + '">Edit</button> ' +
               '<button class="icon-btn danger" data-act="del-outbound" data-oid="' + oid + '">Delete</button>' +
-            '</td>' +
+            '</div></td>' +
           '</tr>'
         );
       }).join('');
@@ -1076,12 +1144,12 @@ function renderRouting() {
           var conds = [].concat(r.domains || [], r.ips || []).join(', ') || '*';
           var ibs = (r.inbound_tags && r.inbound_tags.length) ? r.inbound_tags.join(', ') : 'All';
           html += '<tr>' +
-            '<td><button class="switch sm ' + (r.enable ? 'on' : '') + '" data-act="toggle-rule" data-rid="' + esc(r.id) + '"></button></td>' +
-            '<td><b>' + esc(r.remark || '-') + '</b></td>' +
-            '<td class="ltr"><span class="tag soft">' + esc(ibs) + '</span></td>' +
-            '<td class="ltr"><code>' + esc(conds) + '</code></td>' +
-            '<td><span class="tag">' + esc(r.outbound_tag) + '</span></td>' +
-            '<td class="num">' + r.priority + '</td>' +
+            '<td data-label="Status"><button class="switch sm ' + (r.enable ? 'on' : '') + '" data-act="toggle-rule" data-rid="' + esc(r.id) + '"></button></td>' +
+            '<td data-label="Rule"><b>' + esc(r.remark || '-') + '</b></td>' +
+            '<td data-label="Inbound" class="ltr"><span class="tag soft">' + esc(ibs) + '</span></td>' +
+            '<td data-label="Targets" class="ltr"><code>' + esc(conds) + '</code></td>' +
+            '<td data-label="Outbound"><span class="tag">' + esc(r.outbound_tag) + '</span></td>' +
+            '<td data-label="Priority" class="num">' + r.priority + '</td>' +
             '<td style="white-space:nowrap">' +
             (idx > 0 ? '<button class="icon-btn" data-act="move-rule" data-dir="up" data-rid="' + esc(r.id) + '" title="Move Up">↑</button> ' : '') +
             (idx < state.rules.length - 1 ? '<button class="icon-btn" data-act="move-rule" data-dir="down" data-rid="' + esc(r.id) + '" title="Move Down">↓</button> ' : '') +
@@ -1998,10 +2066,11 @@ function renderRouting() {
     if (act === 'del-rule') {
       return api('DELETE', 'routing/' + el.dataset.rid).then(function () { toast('Rule deleted'); renderRouting(); }).catch(fail);
     }
-    if (act === 'toggle-ob') {
+    if (act === 'toggle-ob' || act === 'toggle-outbound') {
       return api('POST', 'outbounds/' + el.dataset.oid + '/toggle').then(function () { if (typeof renderOutbounds === 'function' && document.getElementById('outbounds-table-box')) renderOutbounds(); else renderRouting(); }).catch(fail);
     }
-    if (act === 'del-ob') {
+    if (act === 'del-ob' || act === 'del-outbound') {
+      if (!confirm('Delete this outbound?')) return;
       return api('DELETE', 'outbounds/' + el.dataset.oid).then(function () { toast('Outbound deleted'); if (typeof renderOutbounds === 'function' && document.getElementById('outbounds-table-box')) renderOutbounds(); else renderRouting(); }).catch(fail);
     }
     if (act === 'view-clients' && ib) {
@@ -2085,11 +2154,23 @@ function renderRouting() {
     }
   });
 
-  document.getElementById('themeBtn').addEventListener('click', function () {
-    var next = root.dataset.theme === 'dark' ? 'light' : 'dark';
-    root.dataset.theme = next;
-    try { localStorage.setItem('fap-theme', next); } catch (e) {}
-  });
+  (function initThemeSync() {
+    var btn = document.getElementById('themeBtn');
+    var cur = root.dataset.theme || (function(){ try { return localStorage.getItem('fap-theme'); } catch(e) { return ''; } })() || 'dark';
+    root.dataset.theme = cur;
+    function syncLabel(t) {
+      if (btn) btn.textContent = t === 'light' ? 'Switch to Dark Mode' : 'Switch to Light Mode';
+    }
+    syncLabel(cur);
+    if (btn) {
+      btn.addEventListener('click', function () {
+        var next = root.dataset.theme === 'light' ? 'dark' : 'light';
+        root.dataset.theme = next;
+        syncLabel(next);
+        try { localStorage.setItem('fap-theme', next); } catch (e) {}
+      });
+    }
+  })();
 
   document.getElementById('logoutBtn').addEventListener('click', function () {
     api('POST', 'logout').then(function () { location.href = basePrefix() + '/login'; }).catch(fail);

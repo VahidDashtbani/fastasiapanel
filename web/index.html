@@ -3,14 +3,15 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
-<meta name="theme-color" content="#0f172a">
+<meta name="theme-color" content="#070b0a">
 <title>FastAsiaPanel</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M10 9h12v3.5h-8v3h6.5V19H14v5h-4V9z' fill='white'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300e676'/%3E%3Cpath d='M10 9h12v3.5h-8v3h6.5V19H14v5h-4V9z' fill='%2304130b'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="static/style.css">
 </head>
 <body>
+<div class="side-backdrop" id="sideBackdrop"></div>
 <div class="shell">
-  <aside class="side">
+  <aside class="side" id="sidebar">
     <div class="brand">
       <span class="logo">F</span>
       <div class="brand-txt">
@@ -19,93 +20,132 @@
       </div>
     </div>
     <nav class="nav" id="nav">
-      <button type="button" data-page="dashboard" class="on">Dashboard</button>
-      <button type="button" data-page="inbounds">Inbounds</button>
-      <button type="button" data-page="clients">Clients</button>
-      <button type="button" data-page="outbounds">Outbounds</button>
-      <button type="button" data-page="routing">Routing Rules</button>
-      <button type="button" data-page="quotas">Quota Groups</button>
-      <button type="button" data-page="nodes">Nodes & API</button>
-      <button type="button" data-page="logs">Logs & Xray Config</button>
-      <button type="button" data-page="settings">Settings & System</button>
-      <a class="nav-ext-link" href="https://fastasian.website/doc" target="_blank" rel="noopener noreferrer" style="display:flex;align-items:center;justify-content:space-between;text-decoration:none;"><span>API Docs</span><span style="opacity:.7;font-size:12px;">↗</span></a>
+      <button type="button" data-page="dashboard" class="on">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>Dashboard</span>
+      </button>
+      <button type="button" data-page="inbounds">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-4-4m4 4 4-4"/><rect x="4" y="17" width="16" height="4" rx="1.5"/></svg>
+        <span>Inbounds</span>
+      </button>
+      <button type="button" data-page="clients">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>Clients</span>
+      </button>
+      <button type="button" data-page="outbounds">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 15V3m0 0-4 4m4-4 4 4"/><rect x="4" y="17" width="16" height="4" rx="1.5"/></svg>
+        <span>Outbounds</span>
+      </button>
+      <button type="button" data-page="routing">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M6 9v3a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3"/></svg>
+        <span>Routing Rules</span>
+      </button>
+      <button type="button" data-page="quotas">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+        <span>Quota Groups</span>
+      </button>
+      <button type="button" data-page="nodes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="7" rx="2"/><rect x="2" y="14" width="20" height="7" rx="2"/><circle cx="6" cy="6.5" r="1"/><circle cx="6" cy="17.5" r="1"/></svg>
+        <span>Nodes &amp; API</span>
+      </button>
+      <button type="button" data-page="logs">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <span>Logs &amp; Xray Config</span>
+      </button>
+      <button type="button" data-page="settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        <span>Settings &amp; System</span>
+      </button>
+      <a class="nav-ext-link" href="https://fastasian.website/doc" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+        <span style="flex:1;">API Docs</span>
+        <span style="opacity:.7;font-size:12px;">↗</span>
+      </a>
     </nav>
     <div class="side-foot">
-      <button class="ghost" id="themeBtn" type="button">Toggle Theme</button>
+      <button class="ghost" id="themeBtn" type="button">Light / Dark Theme</button>
       <button class="ghost danger-ghost" id="logoutBtn" type="button">Sign Out</button>
     </div>
   </aside>
   <main class="main">
     <header class="top">
-      <h1 id="title">Dashboard</h1>
+      <div class="top-left">
+        <button class="mob-menu-btn" id="mobMenuBtn" type="button" aria-label="Toggle Menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+        <h1 id="title">Dashboard</h1>
+      </div>
       <div id="topActions"></div>
     </header>
     <div id="view" class="view"></div>
-
-</main>
+  </main>
 </div>
+
 <div id="modalRoot"></div>
 <div id="toasts" aria-live="polite"></div>
-<script src="static/app.js"></script>
 
-<div id="outboundEditModal" class="modal-backdrop hidden" style="position:fixed;inset:0;background:rgba(4,7,18,0.78);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;z-index:999;">
-  <div class="card" style="width:min(680px,94vw);max-height:88vh;overflow:auto;padding:20px;border:1px solid rgba(129,140,248,0.35);border-radius:14px;">
+<div id="outboundEditModal" class="modal-back" style="display:none;z-index:50;">
+  <div class="modal" style="max-width:680px;">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
-      <h3 style="margin:0;">Edit Outbound</h3>
-      <button type="button" id="closeOutboundEditModal" class="btn btn-secondary" style="padding:4px 10px;">✕</button>
+      <h2 style="margin:0;">Edit Outbound</h2>
+      <button type="button" id="closeOutboundEditModal" class="icon-btn">✕</button>
     </div>
     <form id="outboundEditForm" style="display:grid;gap:12px;">
       <input type="hidden" id="editOutboundIndex" />
-      <label style="display:grid;gap:6px;">
+      <label>
         <span>Tag</span>
-        <input type="text" id="editOutboundTag" required style="padding:8px 10px;border-radius:8px;" />
+        <input type="text" id="editOutboundTag" required />
       </label>
-      <label style="display:grid;gap:6px;">
+      <label>
         <span>Protocol</span>
-        <input type="text" id="editOutboundProtocol" required style="padding:8px 10px;border-radius:8px;" />
+        <input type="text" id="editOutboundProtocol" required />
       </label>
-      <label style="display:grid;gap:6px;">
+      <label>
         <span>Outbound JSON Config</span>
-        <textarea id="editOutboundJson" rows="12" style="width:100%;font-family:monospace;padding:10px;border-radius:8px;"></textarea>
+        <textarea id="editOutboundJson" rows="12" class="mono ltr"></textarea>
       </label>
-      <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:6px;">
-        <button type="button" id="cancelOutboundEditBtn" class="btn btn-secondary">Cancel</button>
-        <button type="submit" class="btn btn-primary">Save Outbound</button>
+      <div class="modal-actions" style="justify-content:flex-end;">
+        <button type="button" id="cancelOutboundEditBtn" class="btn sec">Cancel</button>
+        <button type="submit" class="btn">Save Outbound</button>
       </div>
     </form>
   </div>
 </div>
 
-
-
-
-
-<div id="fapQrModal" style="position:fixed;inset:0;background:rgba(4,7,18,0.84);backdrop-filter:blur(6px);display:none;align-items:center;justify-content:center;z-index:1200;">
-  <div style="width:min(420px,92vw);background:#0d1326;color:#f8fafc;border:1px solid rgba(129,140,248,0.45);border-radius:14px;padding:18px;display:grid;gap:12px;box-shadow:0 20px 50px rgba(0,0,0,0.7);">
+<div id="fapQrModal" class="modal-back" style="display:none;z-index:55;">
+  <div class="modal" style="max-width:420px;display:grid;gap:12px;">
     <div style="display:flex;justify-content:space-between;align-items:center;">
-      <strong id="fapQrTitle" style="font-size:15px;">QR Code</strong>
-      <button type="button" id="fapQrCloseBtn" style="background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.15);border-radius:8px;padding:4px 10px;cursor:pointer;">✕</button>
+      <strong id="fapQrTitle" style="font-size:15.5px;">QR Code</strong>
+      <button type="button" id="fapQrCloseBtn" class="icon-btn">✕</button>
     </div>
-
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-      <button type="button" id="fapQrTabConfig" style="padding:7px 10px;border-radius:8px;border:1px solid rgba(129,140,248,0.5);background:#4f46e5;color:#fff;cursor:pointer;font-size:12px;font-weight:600;">Config</button>
-      <button type="button" id="fapQrTabSub" style="padding:7px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.16);background:rgba(255,255,255,0.06);color:#cbd5e1;cursor:pointer;font-size:12px;font-weight:600;">Subscription</button>
+      <button type="button" id="fapQrTabSub" class="btn sm">Subscription Link</button>
+      <button type="button" id="fapQrTabConfig" class="btn sec sm">Direct Config</button>
     </div>
-
-    <div style="display:flex;justify-content:center;align-items:center;padding:14px;background:#ffffff;border-radius:12px;">
-      <div id="fapQrCanvasBox" style="width:200px;height:200px;display:flex;align-items:center;justify-content:center;"></div>
-    </div>
-
-    <div style="display:grid;gap:6px;">
-      <span id="fapQrValueLabel" style="font-size:12px;color:#94a3b8;">Config Link</span>
-      <div style="display:flex;gap:8px;">
-        <input type="text" id="fapQrValueInput" readonly style="flex:1;min-width:0;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.16);background:#070b17;color:#e2e8f0;font-family:monospace;font-size:11px;" />
-        <button type="button" id="fapQrCopyBtn" style="padding:8px 12px;border-radius:8px;border:1px solid rgba(129,140,248,0.45);background:rgba(79,70,229,0.25);color:#fff;cursor:pointer;font-size:12px;">Copy</button>
-      </div>
+    <div id="fapQrCanvasBox" class="qr-wrap" style="min-height:220px;"></div>
+    <label style="margin:0;">
+      <span id="fapQrValueLabel" style="display:block;margin-bottom:4px;font-size:12px;">Subscription URL</span>
+      <textarea id="fapQrValueInput" readonly rows="3" class="link-box"></textarea>
+    </label>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button type="button" id="fapQrCopyBtn" class="btn sm">Copy Link</button>
     </div>
   </div>
 </div>
-<!-- /fapQrModal -->
 
+<script>
+(function(){
+  const side = document.getElementById('sidebar');
+  const backdrop = document.getElementById('sideBackdrop');
+  const btn = document.getElementById('mobMenuBtn');
+  if (btn && side && backdrop) {
+    const close = () => { side.classList.remove('open'); backdrop.classList.remove('open'); };
+    btn.addEventListener('click', () => { side.classList.toggle('open'); backdrop.classList.toggle('open'); });
+    backdrop.addEventListener('click', close);
+    side.querySelectorAll('button[data-page]').forEach(b => b.addEventListener('click', close));
+  }
+})();
+</script>
+<script src="static/app.js"></script>
 </body>
 </html>

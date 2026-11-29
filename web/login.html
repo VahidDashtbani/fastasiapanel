@@ -3,16 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5">
+<meta name="theme-color" content="#070b0a">
 <title>FastAsiaPanel — Sign In</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300e676'/%3E%3Cpath d='M10 9h12v3.5h-8v3h6.5V19H14v5h-4V9z' fill='%2304130b'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="static/style.css">
 </head>
 <body class="login-body">
 <form class="login-card" id="loginForm">
   <div class="brand big"><span class="logo">F</span><strong>FastAsiaPanel</strong></div>
-  <label>Username<input class="ltr" name="username" autocomplete="username" required autofocus></label>
-  <label>Password<input class="ltr" name="password" type="password" autocomplete="current-password" required></label>
+  <div class="login-sub">Xray Core &amp; Multi-Protocol Control Plane</div>
+  <label>Username<input class="ltr" name="username" autocomplete="username" placeholder="admin" required autofocus></label>
+  <label>Password<input class="ltr" name="password" type="password" autocomplete="current-password" placeholder="••••••••" required></label>
   <div class="form-error" id="loginErr" role="alert"></div>
-  <button class="btn" type="submit">Sign In</button>
+  <button class="btn" type="submit" style="width:100%;margin-top:4px;">Sign In</button>
 </form>
 <script src="static/login.js"></script>
 </body>
