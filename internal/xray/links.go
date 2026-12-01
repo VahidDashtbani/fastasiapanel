@@ -131,6 +131,54 @@ func BuildLink(in store.Inbound, c store.Client, defaultHost string) string {
 	case "shadowsocks":
 		cred := base64.RawURLEncoding.EncodeToString([]byte(o.SSMethod + ":" + secret))
 		return fmt.Sprintf("ss://%s@%s:%d#%s", cred, host, targetPort, name)
+	case "wireguard":
+		_ = EnsureWGKeys(&o)
+		serverPub := o.WGPublicKey
+		clientPriv := c.UUID
+		if _, err := DeriveWGPublicKey(clientPriv); err != nil {
+			clientPriv = "<REGENERATE_CLIENT_FOR_VALID_WG_KEY>"
+		}
+		return fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\nDNS = 1.1.1.1, 8.8.8.8\nMTU = 1420\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = %s:%d\nPersistentKeepalive = 25",
+			clientPriv, serverPub, host, targetPort)
+	case "hysteria2", "hy2":
+		hq := url.Values{}
+		if sni := o.SNI; sni != "" {
+			hq.Set("sni", sni)
+		}
+		if o.AllowInsecure {
+			hq.Set("insecure", "1")
+		}
+		if rawObfs, rawPass := parseHy2Obfs(in.Raw); rawObfs != "" && rawObfs != "none" {
+			hq.Set("obfs", rawObfs)
+			if rawPass != "" {
+				hq.Set("obfs-password", rawPass)
+			}
+		}
+		pass := c.UUID
+		if pass == "" {
+			pass = c.Password
+		}
+		return fmt.Sprintf("hysteria2://%s@%s:%d?%s#%s", url.PathEscape(pass), host, targetPort, hq.Encode(), name)
+	case "mtproto", "tg", "telegram":
+		secret := o.MTProtoSecret
+		if secret == "" {
+			secret = c.UUID
+		}
+		return fmt.Sprintf("tg://proxy?server=%s&port=%d&secret=%s", url.QueryEscape(host), targetPort, url.QueryEscape(secret))
+	case "socks", "socks5":
+		user := c.Email
+		pass := c.UUID
+		if user != "" && pass != "" {
+			return fmt.Sprintf("socks5://%s:%s@%s:%d#%s", url.PathEscape(user), url.PathEscape(pass), host, targetPort, name)
+		}
+		return fmt.Sprintf("socks5://%s:%d#%s", host, targetPort, name)
+	case "http", "https":
+		user := c.Email
+		pass := c.UUID
+		if user != "" && pass != "" {
+			return fmt.Sprintf("http://%s:%s@%s:%d#%s", url.PathEscape(user), url.PathEscape(pass), host, targetPort, name)
+		}
+		return fmt.Sprintf("http://%s:%d#%s", host, targetPort, name)
 	default:
 		q.Set("encryption", "none")
 		if f := ClientFlow(c); f != "" {
@@ -195,4 +243,18 @@ func firstCSV(v string) string {
 		}
 	}
 	return ""
+}
+
+func parseHy2Obfs(raw json.RawMessage) (string, string) {
+	var m struct {
+		Obfs     string `json:"obfs"`
+		ObfsPass string `json:"obfsPassword"`
+		ObfsP2   string `json:"obfs-password"`
+	}
+	_ = json.Unmarshal(raw, &m)
+	pass := m.ObfsPass
+	if pass == "" {
+		pass = m.ObfsP2
+	}
+	return strings.TrimSpace(m.Obfs), strings.TrimSpace(pass)
 }
