@@ -246,6 +246,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET "+b+"/static/login.js", a.asset("login.js", "application/javascript; charset=utf-8"))
 	mux.HandleFunc("GET "+b+"/static/style.css", a.asset("style.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET "+b+"/sub/{subId}", a.subscription)
+	mux.HandleFunc("GET "+b+"/sub/{subId}/wg.conf", a.subscriptionWGConf)
 	mux.HandleFunc("GET "+b+"/sub/qr", a.apiQR)
 	mux.HandleFunc("GET "+b+"/api/qr", req(a.apiQR))
 
@@ -367,6 +368,45 @@ func escHTML(s string) string {
 	).Replace(s)
 }
 
+func (a *App) subscriptionWGConf(w http.ResponseWriter, r *http.Request) {
+	subID := strings.TrimSpace(r.PathValue("subId"))
+	if subID == "" {
+		http.NotFound(w, r)
+		return
+	}
+	st := a.st.Snapshot()
+	res, ok := xray.BuildSubscription(st, subID, a.host(r))
+	if !ok || strings.TrimSpace(res.RawWireGuard) == "" {
+		http.NotFound(w, r)
+		return
+	}
+	fname := sanitizeConfFilename(res.Title, subID)
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/x-wireguard-profile; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.conf"`, fname))
+	_, _ = w.Write([]byte(res.RawWireGuard + "\n"))
+}
+
+func sanitizeConfFilename(title, fallback string) string {
+	s := strings.TrimSpace(title)
+	if s == "" {
+		s = fallback
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	out := strings.Trim(b.String(), "_")
+	if out == "" {
+		return "wireguard"
+	}
+	return out
+}
+
 func (a *App) subscription(w http.ResponseWriter, r *http.Request) {
 	subID := strings.TrimSpace(r.PathValue("subId"))
 	if subID == "" {
@@ -377,6 +417,16 @@ func (a *App) subscription(w http.ResponseWriter, r *http.Request) {
 	res, ok := xray.BuildSubscription(st, subID, a.host(r))
 	if !ok {
 		http.NotFound(w, r)
+		return
+	}
+	fmtParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format")))
+	dlParam := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("dl")))
+	if (fmtParam == "conf" || fmtParam == "wg" || dlParam == "conf" || dlParam == "1") && strings.TrimSpace(res.RawWireGuard) != "" {
+		fname := sanitizeConfFilename(res.Title, subID)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/x-wireguard-profile; charset=utf-8")
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.conf"`, fname))
+		_, _ = w.Write([]byte(res.RawWireGuard + "\n"))
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -448,7 +498,10 @@ func (a *App) subscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if res.Title != "" {
+	if res.HasWireGuard && strings.HasPrefix(strings.TrimSpace(res.Content), "[Interface]") {
+		fname := sanitizeConfFilename(res.Title, subID)
+		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.conf"`, fname))
+	} else if res.Title != "" {
 		w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, url.PathEscape(res.Title)))
 	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")

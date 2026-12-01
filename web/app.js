@@ -1919,7 +1919,11 @@ function renderRouting() {
       '</div>' +
       '<div class="qr-wrap"><canvas id="qrCanvas"></canvas></div>' +
       '<div class="link-box" id="qrLinkText">' + esc(currentLink) + '</div>' +
-      '<div style="margin-top:10px"><button type="button" class="btn sm" id="qrCopyBtn">Copy Link</button></div>';
+      '<div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">' +
+      '<button type="button" class="btn sm" id="qrCopyBtn">Copy Link</button>' +
+      (String(c.link || '').indexOf('[Interface]') === 0 ? '<button type="button" class="btn sec sm" id="qrDownloadConfBtn">Download .conf</button>' : '') +
+      (c.sub_url && String(c.link || '').indexOf('[Interface]') === 0 ? '<a class="btn sec sm" href="' + esc(c.sub_url + '/wg.conf') + '" download>Sub .conf</a>' : '') +
+      '</div>';
 
     openModal('Share: ' + c.email, body, null, true);
     var canvas = document.getElementById('qrCanvas');

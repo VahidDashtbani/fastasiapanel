@@ -189,12 +189,34 @@ func BuildLink(in store.Inbound, c store.Client, defaultHost string) string {
 }
 
 type SubResult struct {
-	Content   string
-	Upload    int64
-	Download  int64
-	Total     int64
-	ExpireSec int64
-	Title     string
+	Content      string
+	RawWireGuard string
+	HasWireGuard bool
+	Upload       int64
+	Download     int64
+	Total        int64
+	ExpireSec    int64
+	Title        string
+}
+
+func clientWireGuardIP(st *store.State, inID, clientID string) string {
+	idx := 0
+	for _, cl := range st.Clients {
+		if cl.InboundID != inID || !cl.Enable {
+			continue
+		}
+		if cl.ID == clientID {
+			n := idx + 2
+			third := n / 254
+			fourth := (n % 254)
+			if fourth == 0 {
+				fourth = 254
+			}
+			return fmt.Sprintf("10.0.%d.%d/32", third, fourth)
+		}
+		idx++
+	}
+	return "10.0.0.2/32"
 }
 
 func BuildSubscription(st store.State, subID string, defaultHost string) (SubResult, bool) {
@@ -209,6 +231,7 @@ func BuildSubscription(st store.State, subID string, defaultHost string) (SubRes
 
 	var res SubResult
 	var links []string
+	var wgConfigs []string
 	for _, c := range clients {
 		if res.Title == "" {
 			res.Title = c.Email
@@ -228,12 +251,28 @@ func BuildSubscription(st store.State, subID string, defaultHost string) (SubRes
 		if !ok || !in.Enable || !c.Enable {
 			continue
 		}
-		if link := BuildLink(in, c, defaultHost); link != "" {
+		link := BuildLink(in, c, defaultHost)
+		if link == "" {
+			continue
+		}
+		if in.Protocol == "wireguard" {
+			ip := clientWireGuardIP(&st, in.ID, c.ID)
+			link = strings.Replace(link, "Address = 10.0.0.2/32", "Address = "+ip, 1)
+			wgConfigs = append(wgConfigs, link)
+			res.HasWireGuard = true
+		} else {
 			links = append(links, link)
 		}
 	}
-	joined := strings.Join(links, "\n")
-	res.Content = base64.StdEncoding.EncodeToString([]byte(joined))
+	if len(wgConfigs) > 0 {
+		res.RawWireGuard = wgConfigs[0]
+	}
+	if len(links) == 0 && len(wgConfigs) > 0 {
+		res.Content = res.RawWireGuard
+	} else {
+		joined := strings.Join(links, "\n")
+		res.Content = base64.StdEncoding.EncodeToString([]byte(joined))
+	}
 	return res, true
 }
 func firstCSV(v string) string {
