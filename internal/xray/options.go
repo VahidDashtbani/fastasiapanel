@@ -1,6 +1,9 @@
 package xray
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -130,6 +133,13 @@ func Normalize(protocol string, o *Options) {
 	if o.Reality.SpiderX == "" {
 		o.Reality.SpiderX = "/"
 	}
+	if protocol == "wireguard" || protocol == "mtproto" || protocol == "hysteria2" {
+		o.Network = "tcp"
+		o.Security = "none"
+	}
+	if protocol == "wireguard" {
+		_ = EnsureWGKeys(o)
+	}
 	if protocol == "shadowsocks" && o.SSMethod == "" {
 		o.SSMethod = ssMethods[0]
 	}
@@ -201,6 +211,17 @@ func ValidateInbound(in store.Inbound, o Options) error {
 			return errors.New("reality short id must be 2 to 16 hex characters")
 		}
 	}
+	if in.Protocol == "wireguard" {
+		if err := EnsureWGKeys(&o); err != nil {
+			return err
+		}
+	}
+	if in.Protocol == "hysteria2" && strings.TrimSpace(o.HysteriaAuth) == "" {
+		return errors.New("hysteria2 requires auth password")
+	}
+	if in.Protocol == "mtproto" && strings.TrimSpace(o.MTProtoSecret) == "" {
+		return errors.New("mtproto requires secret")
+	}
 	if in.Protocol == "shadowsocks" {
 		if o.Security != "none" || o.Network != "tcp" {
 			return errors.New("shadowsocks supports only plain tcp here")
@@ -256,4 +277,26 @@ func clientSecret(c store.Client) string {
 		return c.Password
 	}
 	return c.UUID
+}
+
+func EnsureWGKeys(o *Options) error {
+	if o.WGPrivateKey == "" {
+		priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+		if err != nil {
+			return err
+		}
+		o.WGPrivateKey = base64.StdEncoding.EncodeToString(priv.Bytes())
+		o.WGPublicKey = base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())
+		return nil
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(o.WGPrivateKey))
+	if err != nil || len(raw) != 32 {
+		return errors.New("wireguard private key must be valid 32-byte base64")
+	}
+	priv, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		return err
+	}
+	o.WGPublicKey = base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())
+	return nil
 }

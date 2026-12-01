@@ -584,6 +584,7 @@ func buildProtocolSettings(ib store.Inbound, o Options, active []store.Client) m
 		}
 
 	case "wireguard":
+		_ = EnsureWGKeys(&o)
 		peers := make([]any, 0, len(active))
 		for i, c := range active {
 			peers = append(peers, map[string]any{
