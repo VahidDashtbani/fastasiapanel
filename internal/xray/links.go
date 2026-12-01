@@ -133,10 +133,10 @@ func BuildLink(in store.Inbound, c store.Client, defaultHost string) string {
 		return fmt.Sprintf("ss://%s@%s:%d#%s", cred, host, targetPort, name)
 	case "wireguard":
 		_ = EnsureWGKeys(&o)
-		serverPub := o.WGPublicKey
-		clientPriv := c.UUID
+		serverPub := strings.TrimSpace(o.WGPublicKey)
+		clientPriv := strings.TrimSpace(c.UUID)
 		if _, err := DeriveWGPublicKey(clientPriv); err != nil {
-			clientPriv = "<REGENERATE_CLIENT_FOR_VALID_WG_KEY>"
+			clientPriv, _, _ = NewWGKeypair()
 		}
 		return fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\nDNS = 1.1.1.1, 8.8.8.8\nMTU = 1420\n\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = %s:%d\nPersistentKeepalive = 25",
 			clientPriv, serverPub, host, targetPort)

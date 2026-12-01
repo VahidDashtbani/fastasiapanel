@@ -1046,11 +1046,15 @@ func (a *App) createClient(w http.ResponseWriter, r *http.Request) {
 			}
 			uuid := strings.TrimSpace(req.UUID)
 			pass := ""
-			if in.Protocol == "wireguard" {
+			if strings.EqualFold(strings.TrimSpace(in.Protocol), "wireguard") {
 				if pub, err := xray.DeriveWGPublicKey(uuid); err == nil && count == 1 {
 					pass = pub
 				} else {
-					uuid, pass, _ = xray.NewWGKeypair()
+					var kerr error
+					uuid, pass, kerr = xray.NewWGKeypair()
+					if kerr != nil {
+						return kerr
+					}
 				}
 			} else if uuid == "" || count > 1 {
 				uuid = xray.NewCredential(in.Protocol)

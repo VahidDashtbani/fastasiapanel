@@ -702,7 +702,7 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
           up = !up;
         }
 
-        var fmt = (1 << 3) | 0;
+        var fmt = (1 << 3) | 0; // ECC L
         var fg = fmt << 10;
         for (var fi = 14; fi >= 10; fi--) if ((fg >>> fi) & 1) fg ^= 0x537 << (fi - 10);
         var fbits = ((fmt << 10) | fg) ^ 0x5412;
