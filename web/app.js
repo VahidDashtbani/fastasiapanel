@@ -669,20 +669,22 @@
       '</select></label>' +
       '<label data-when="protocol=shadowsocks">Server Key (SS-2022)<input class="ltr" name="ss_password" value="' + esc(o.ss_password || '') + '"></label>' +
       '<label class="span2" data-when="protocol=wireguard">Server Private Key<input class="ltr" name="wg_priv" value="' + esc(o.wg_private_key || '') + '"></label>' +
+      '<label class="span2" data-when="protocol=wireguard">Server Public Key<input class="ltr" name="wg_pub" readonly placeholder="Auto-derived from Private Key" value="' + esc(o.wg_public_key || '') + '"></label>' +
+      '<div class="span2" data-when="protocol=wireguard"><button class="btn sec sm" type="button" id="genWgKeysBtn">Generate WireGuard Keys</button></div>' +
       '<label class="span2" data-when="protocol=hysteria2">Auth Password<input class="ltr" name="hy_auth" value="' + esc(o.hysteria_auth || '') + '"></label>' +
       '<label class="span2" data-when="protocol=mtproto">Proxy Secret<input class="ltr" name="mt_secret" value="' + esc(o.mtproto_secret || '') + '"></label>' +
       '<label data-when="protocol=dokodemo-door">Target Address<input class="ltr" name="doko_addr" placeholder="127.0.0.1 or 1.1.1.1" value="' + esc(o.doko_address || '') + '"></label>' +
       '<label data-when="protocol=dokodemo-door">Target Port<input class="ltr" name="doko_port" type="number" placeholder="53" value="' + esc(o.doko_port || '') + '"></label>' +
 
-      '<div class="sec-sep">Transport & Security</div>' +
-      '<label>Network<select name="network">' +
+      '<div class="sec-sep" data-when="protocol=vless,vmess,trojan">Transport & Security</div>' +
+      '<label data-when="protocol=vless,vmess,trojan">Network<select name="network">' +
       opt('tcp', 'TCP', o.network) +
       opt('ws', 'WebSocket', o.network) +
       opt('httpupgrade', 'HTTPUpgrade', o.network) +
       opt('xhttp', 'XHTTP', o.network) +
       opt('grpc', 'gRPC', o.network) +
       '</select></label>' +
-      '<label>Security<select name="security">' + opt('none', 'None', o.security) + opt('tls', 'TLS', o.security) + opt('reality', 'Reality', o.security) + '</select></label>' +
+      '<label data-when="protocol=vless,vmess,trojan">Security<select name="security">' + opt('none', 'None', o.security) + opt('tls', 'TLS', o.security) + opt('reality', 'Reality', o.security) + '</select></label>' +
       '<label data-when="network=ws,httpupgrade,xhttp">Host Header<input class="ltr" name="host" placeholder="cdn.example.com" value="' + esc(o.host || '') + '"></label>' +
       '<label data-when="network=ws,httpupgrade,xhttp,grpc">Path / Service Name<input class="ltr" name="path" placeholder="/" value="' + esc(o.path || '') + '"></label>' +
       '<label class="span2" data-when="network=xhttp">XHTTP Mode<select name="xhttp_mode">' +
@@ -744,6 +746,28 @@
       var parts = el.dataset.when.split('=');
       el.hidden = parts[1].split(',').indexOf(f[parts[0]].value) === -1;
     });
+    var wgBtn = form.querySelector('#genWgKeysBtn');
+    if (wgBtn && !wgBtn.dataset.bound) {
+      wgBtn.dataset.bound = '1';
+      wgBtn.addEventListener('click', async function () {
+        try {
+          if (window.crypto && crypto.subtle && crypto.subtle.generateKey) {
+            var kp = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+            var pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', kp.privateKey));
+            var rawPriv = pkcs8.slice(-32);
+            var rawPub = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+            f.wg_priv.value = btoa(String.fromCharCode.apply(null, rawPriv));
+            if (f.wg_pub) f.wg_pub.value = btoa(String.fromCharCode.apply(null, rawPub));
+            return;
+          }
+        } catch (e) {}
+        var rnd = new Uint8Array(32);
+        crypto.getRandomValues(rnd);
+        rnd[0] &= 248; rnd[31] = (rnd[31] & 127) | 64;
+        f.wg_priv.value = btoa(String.fromCharCode.apply(null, rnd));
+        if (f.wg_pub) f.wg_pub.value = '(Derived automatically on Save)';
+      });
+    }
   }
 
   function collectInbound(f) {
@@ -775,6 +799,7 @@
         ss_method: f.ss_method.value,
         ss_password: f.ss_password ? f.ss_password.value.trim() : '',
         wg_private_key: f.wg_priv ? f.wg_priv.value.trim() : '',
+        wg_public_key: f.wg_pub ? f.wg_pub.value.trim() : '',
         hysteria_auth: f.hy_auth ? f.hy_auth.value.trim() : '',
         mtproto_secret: f.mt_secret ? f.mt_secret.value.trim() : '',
         external_proxy: f.ext_proxy ? f.ext_proxy.value.trim() : '',
@@ -1293,7 +1318,7 @@ function renderRouting() {
       '<label class="span2">IPs / CIDRs (comma-separated)<input class="ltr" name="ips" value="' + esc((r.ips || []).join(', ')) + '" placeholder="geoip:ir,1.1.1.1/32"></label>' +
       '<label>Destination Port (Optional)<input class="ltr" name="port" value="' + esc(r.port || '') + '" placeholder="80,443"></label>' +
       '<label>Priority (lower = higher priority)<input class="ltr" name="priority" type="number" step="1" value="' + (typeof r.priority === 'number' ? r.priority : 50) + '"></label>' +
-      '<label>Network<select name="network">' +
+      '<label data-when="protocol=vless,vmess,trojan">Network<select name="network">' +
         opt('', 'Any (TCP + UDP)', r.network || '') +
         opt('tcp', 'TCP', r.network || '') +
         opt('udp', 'UDP', r.network || '') +
