@@ -1,7 +1,11 @@
 package xray
 
 import (
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -480,11 +484,13 @@ func buildInbounds(st store.State) []any {
 			"port":     ib.Port,
 			"protocol": ib.Protocol,
 			"settings": buildProtocolSettings(ib, o, active),
-			"sniffing": map[string]any{
+		}
+		if ib.Protocol != "wireguard" {
+			item["sniffing"] = map[string]any{
 				"enabled":      sniffEnabled,
 				"destOverride": dests,
 				"routeOnly":    sniffRouteOnly,
-			},
+			}
 		}
 		if ib.Protocol != "wireguard" {
 			item["streamSettings"] = buildStreamSettings(o)
@@ -587,13 +593,22 @@ func buildProtocolSettings(ib store.Inbound, o Options, active []store.Client) m
 		_ = EnsureWGKeys(&o)
 		peers := make([]any, 0, len(active))
 		for i, c := range active {
+			pubKey := strings.TrimSpace(c.Password)
+			if raw, err := base64.StdEncoding.DecodeString(pubKey); err != nil || len(raw) != 32 {
+				if priv, err := ecdh.X25519().GenerateKey(rand.Reader); err == nil {
+					pubKey = base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())
+				}
+			}
+			octet3 := (i + 2) / 254
+			octet4 := ((i + 2) % 254) + 1
 			peers = append(peers, map[string]any{
-				"publicKey":  c.UUID,
-				"allowedIPs": []string{"10.0.0." + string(rune('2'+i)) + "/32"},
+				"publicKey":  pubKey,
+				"allowedIPs": []string{fmt.Sprintf("10.0.%d.%d/32", octet3, octet4)},
 			})
 		}
 		return map[string]any{
 			"secretKey": o.WGPrivateKey,
+			"mtu":       1420,
 			"peers":     peers,
 		}
 	}
