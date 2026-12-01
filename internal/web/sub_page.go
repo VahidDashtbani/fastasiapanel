@@ -476,7 +476,7 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
         if (!txt) return;
         var titleEl = document.querySelector("h1");
         var base = String(label || (titleEl ? titleEl.textContent : "") || "wireguard").trim();
-        var safe = base.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "wireguard";
+        var safe = base.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 15).replace(/[_-]+$/g, "") || "wg0";
         var blob = new Blob([txt + "\n"], { type: "text/plain;charset=utf-8" });
         var a = document.createElement("a");
         a.href = URL.createObjectURL(blob);

@@ -402,7 +402,10 @@ func sanitizeConfFilename(title, fallback string) string {
 	}
 	out := strings.Trim(b.String(), "_")
 	if out == "" {
-		return "wireguard"
+		out = "wg0"
+	}
+	if len(out) > 15 {
+		out = strings.TrimRight(out[:15], "_-")
 	}
 	return out
 }
