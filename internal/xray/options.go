@@ -300,3 +300,24 @@ func EnsureWGKeys(o *Options) error {
 	o.WGPublicKey = base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())
 	return nil
 }
+
+func NewWGKeypair() (privB64, pubB64 string, err error) {
+	priv, err := ecdh.X25519().GenerateKey(rand.Reader)
+	if err != nil {
+		return "", "", err
+	}
+	return base64.StdEncoding.EncodeToString(priv.Bytes()),
+		base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()), nil
+}
+
+func DeriveWGPublicKey(privB64 string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(privB64))
+	if err != nil || len(raw) != 32 {
+		return "", errors.New("invalid wireguard private key")
+	}
+	priv, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()), nil
+}

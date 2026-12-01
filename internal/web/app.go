@@ -992,13 +992,20 @@ func (a *App) createClient(w http.ResponseWriter, r *http.Request) {
 				subID, _ = store.NewSubID()
 			}
 			uuid := strings.TrimSpace(req.UUID)
-			if uuid == "" || count > 1 {
+			pass := ""
+			if in.Protocol == "wireguard" {
+				if pub, err := xray.DeriveWGPublicKey(uuid); err == nil && count == 1 {
+					pass = pub
+				} else {
+					uuid, pass, _ = xray.NewWGKeypair()
+				}
+			} else if uuid == "" || count > 1 {
 				uuid = xray.NewCredential(in.Protocol)
 			}
 			s.Clients = append(s.Clients, store.Client{
 				ID: id, InboundID: in.ID, Email: email,
 				Config: xray.EncodeClientConfig(req.Flow), Flow: req.Flow,
-				UUID: uuid, SubID: subID, TgID: strings.TrimSpace(req.TgID),
+				UUID: uuid, Password: pass, SubID: subID, TgID: strings.TrimSpace(req.TgID),
 				QuotaGroup: strings.TrimSpace(req.QuotaGroup), HWID: strings.TrimSpace(req.HWID),
 				Comment: strings.TrimSpace(req.Comment), Enable: enable,
 				TotalBytes: req.TotalBytes, ExpiryAt: req.ExpiryAt,
@@ -1055,6 +1062,11 @@ func (a *App) updateClient(w http.ResponseWriter, r *http.Request) {
 		c.Config = xray.EncodeClientConfig(req.Flow)
 		if u := strings.TrimSpace(req.UUID); u != "" {
 			c.UUID = u
+			if in.Protocol == "wireguard" {
+				if pub, err := xray.DeriveWGPublicKey(u); err == nil {
+					c.Password = pub
+				}
+			}
 		}
 		if sub := strings.TrimSpace(req.SubID); sub != "" {
 			c.SubID = sub
