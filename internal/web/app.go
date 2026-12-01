@@ -388,26 +388,21 @@ func (a *App) subscriptionWGConf(w http.ResponseWriter, r *http.Request) {
 }
 
 func sanitizeConfFilename(title, fallback string) string {
-	s := strings.TrimSpace(title)
-	if s == "" {
-		s = fallback
-	}
+	_ = title
 	var b strings.Builder
-	for _, r := range s {
-		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' {
+	for _, r := range strings.TrimSpace(fallback) {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
 			b.WriteRune(r)
-		} else {
-			b.WriteByte('_')
 		}
 	}
-	out := strings.Trim(b.String(), "_")
-	if out == "" {
-		out = "wg0"
+	id := b.String()
+	if len(id) > 8 {
+		id = id[:8]
 	}
-	if len(out) > 15 {
-		out = strings.TrimRight(out[:15], "_-")
+	if id == "" {
+		id = "client01"
 	}
-	return out
+	return "wg_" + id
 }
 
 func (a *App) subscription(w http.ResponseWriter, r *http.Request) {

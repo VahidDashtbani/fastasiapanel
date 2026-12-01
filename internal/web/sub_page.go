@@ -480,7 +480,7 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
         var blob = new Blob([txt + "\n"], { type: "text/plain;charset=utf-8" });
         var a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download = safe + ".conf";
+        a.download = "wg_" + Math.random().toString(36).slice(2, 10) + ".conf";
         document.body.appendChild(a);
         a.click();
         setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
