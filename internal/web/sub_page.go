@@ -338,6 +338,7 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
       <div class="url-box">
         <input id="subUrlInput" class="url-input" type="text" readonly value="{{.SubURL}}" />
         <button id="copySubBtn" class="primary" type="button">Copy Subscription</button>
+        <button id="downloadConfBtn" class="primary" type="button" style="display:none;">Download .conf</button>
         <button id="copyAllBtn" type="button">Copy All Configs</button>
         <button id="subQrBtn" type="button">Config QR</button>
         <button id="toggleRawBtn" type="button">Raw Output</button>
@@ -363,7 +364,7 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
     <div class="modal-card">
       <h3 id="qrTitle" style="margin:0 0 6px 0;">QR Code</h3>
       <div id="qrSubtitle" style="font-size:0.82rem;color:var(--muted);word-break:break-all;"></div>
-      <img id="qrImg" class="qr-canvas" width="236" height="236" alt="QR Code" />
+      <canvas id="qrImg" class="qr-canvas" width="248" height="248"></canvas>
       <button id="closeQrBtn" type="button">Close</button>
     </div>
   </div>
@@ -465,13 +466,42 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
         return ALLOWED_SCHEMES.indexOf(scheme) !== -1;
       }
 
+      function isWireGuardConf(txt) {
+        var s = String(txt || "").trim();
+        return s.indexOf("[Interface]") === 0 && s.indexOf("[Peer]") !== -1;
+      }
+
+      function downloadWireGuardConf(confText, label) {
+        var txt = String(confText || "").trim();
+        if (!txt) return;
+        var titleEl = document.querySelector("h1");
+        var base = String(label || (titleEl ? titleEl.textContent : "") || "wireguard").trim();
+        var safe = base.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "wireguard";
+        var blob = new Blob([txt + "\n"], { type: "text/plain;charset=utf-8" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = safe + ".conf";
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+        showToast("Downloaded " + safe + ".conf");
+      }
+
       function decodeSubscriptionBody(rawBody) {
         var text = String(rawBody || "").trim();
         if (!text) return [];
 
+        if (isWireGuardConf(text)) {
+          return [text];
+        }
+
         var decoded = tryDecodeBase64Body(text);
         if (decoded !== null && decoded.trim() !== "") {
           text = decoded.trim();
+        }
+
+        if (isWireGuardConf(text)) {
+          return [text];
         }
 
         var parts = text.split(/[\r\n]+/);
@@ -487,6 +517,11 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
       }
 
       function extractConfigLabel(uri, index) {
+        if (isWireGuardConf(uri)) {
+          var titleEl = document.querySelector("h1");
+          var baseName = titleEl ? String(titleEl.textContent || "").trim() : "";
+          return (baseName ? baseName + " — " : "") + "WireGuard (.conf)";
+        }
         var hashIdx = uri.indexOf("#");
         if (hashIdx !== -1 && hashIdx < uri.length - 1) {
           var frag = uri.slice(hashIdx + 1);
@@ -502,21 +537,211 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
         return prefix + " #" + (index + 1);
       }
 
+      function makeSubQRCanvas(text, sizePx) {
+        var px = sizePx || 248;
+        var raw = String(text || "");
+        var utf8 = unescape(encodeURIComponent(raw));
+        var bytes = [];
+        for (var i = 0; i < utf8.length; i++) bytes.push(utf8.charCodeAt(i));
 
-function subBasePrefix() {
-        var p = window.location.pathname || "";
-        var idx = p.indexOf("/sub/");
-        return idx > 0 ? p.slice(0, idx) : "";
+        var VERSIONS = [
+          0, 17, 32, 53, 78, 106, 134, 154, 192, 230, 271,
+          321, 367, 425, 458, 520, 586, 644, 718, 792, 858,
+          929, 1003, 1091, 1171, 1273, 1367, 1465, 1528, 1628, 1732,
+          1840, 1952, 2068, 2188, 2303, 2431, 2563, 2699, 2809, 2953
+        ];
+        var ver = 1;
+        while (ver <= 40 && VERSIONS[ver] < bytes.length + 2) ver++;
+        if (ver > 40) ver = 40;
+
+        var EC_BLOCKS = [
+          null,
+          [1,19,7],[1,34,10],[1,55,15],[1,80,20],[1,108,26],
+          [2,68,18],[2,78,20],[2,97,24],[2,116,30],[4,68,18],
+          [4,81,20],[4,92,24],[4,107,26],[4,115,30],[6,87,22],
+          [6,98,24],[6,107,28],[6,120,30],[8,113,28],[8,107,28],
+          [8,116,28],[9,115,30],[9,121,30],[10,117,30],[12,106,26],
+          [12,114,28],[12,122,30],[13,117,30],[14,116,30],[15,115,30],
+          [16,115,30],[17,115,30],[18,115,30],[19,115,30],[19,121,30],
+          [20,117,30],[21,116,30],[22,115,30],[24,117,30],[25,115,30]
+        ];
+        var info = EC_BLOCKS[ver];
+        var numBlocks = info[0], dataPerBlock = info[1], ecPerBlock = info[2];
+        var totalData = numBlocks * dataPerBlock;
+
+        var bits = [];
+        function pushBits(val, len) {
+          for (var b = len - 1; b >= 0; b--) bits.push((val >>> b) & 1);
+        }
+        pushBits(4, 4);
+        pushBits(bytes.length, ver < 10 ? 8 : 16);
+        for (var j = 0; j < bytes.length && bits.length + 8 <= totalData * 8; j++) {
+          pushBits(bytes[j], 8);
+        }
+        var rem = totalData * 8 - bits.length;
+        if (rem > 0) pushBits(0, Math.min(4, rem));
+        while (bits.length % 8 !== 0) bits.push(0);
+        var codewords = [];
+        for (var k = 0; k < bits.length; k += 8) {
+          var v = 0;
+          for (var m = 0; m < 8; m++) v = (v << 1) | bits[k + m];
+          codewords.push(v);
+        }
+        var pads = [0xec, 0x11], pi = 0;
+        while (codewords.length < totalData) { codewords.push(pads[pi]); pi ^= 1; }
+
+        var GF_EXP = new Array(512), GF_LOG = new Array(256), x = 1;
+        for (var e = 0; e < 255; e++) {
+          GF_EXP[e] = x; GF_LOG[x] = e;
+          x <<= 1; if (x & 256) x ^= 0x11d;
+        }
+        for (var e2 = 255; e2 < 512; e2++) GF_EXP[e2] = GF_EXP[e2 - 255];
+        function gfMul(a, b) { return (a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]]; }
+        var gen = [1];
+        for (var d = 0; d < ecPerBlock; d++) {
+          var next = new Array(gen.length + 1).fill(0);
+          var root = GF_EXP[d];
+          for (var g = 0; g < gen.length; g++) {
+            next[g] ^= gen[g];
+            next[g + 1] ^= gfMul(gen[g], root);
+          }
+          gen = next;
+        }
+        function rsEncode(data) {
+          var msg = data.concat(new Array(ecPerBlock).fill(0));
+          for (var p = 0; p < data.length; p++) {
+            var coef = msg[p];
+            if (coef !== 0) {
+              for (var q = 0; q < gen.length; q++) msg[p + q] ^= gfMul(gen[q], coef);
+            }
+          }
+          return msg.slice(data.length);
+        }
+
+        var blocks = [], ecBlocks = [];
+        for (var bl = 0; bl < numBlocks; bl++) {
+          var slice = codewords.slice(bl * dataPerBlock, (bl + 1) * dataPerBlock);
+          blocks.push(slice);
+          ecBlocks.push(rsEncode(slice));
+        }
+        var stream = [];
+        for (var c1 = 0; c1 < dataPerBlock; c1++) {
+          for (var b1 = 0; b1 < numBlocks; b1++) stream.push(blocks[b1][c1]);
+        }
+        for (var c2 = 0; c2 < ecPerBlock; c2++) {
+          for (var b2 = 0; b2 < numBlocks; b2++) stream.push(ecBlocks[b2][c2]);
+        }
+
+        var size = ver * 4 + 17;
+        var mod = Array.from({ length: size }, function() { return new Array(size).fill(null); });
+        var isFunc = Array.from({ length: size }, function() { return new Array(size).fill(false); });
+        function setFunc(r, c, val) {
+          if (r >= 0 && r < size && c >= 0 && c < size) { mod[r][c] = val; isFunc[r][c] = true; }
+        }
+        function drawFinder(r, c) {
+          for (var dr = -1; dr <= 7; dr++) {
+            for (var dc = -1; dc <= 7; dc++) {
+              var on = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6 &&
+                (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+              setFunc(r + dr, c + dc, on ? 1 : 0);
+            }
+          }
+        }
+        drawFinder(0, 0); drawFinder(0, size - 7); drawFinder(size - 7, 0);
+        for (var t = 8; t < size - 8; t++) {
+          setFunc(6, t, t % 2 === 0 ? 1 : 0);
+          setFunc(t, 6, t % 2 === 0 ? 1 : 0);
+        }
+        if (ver >= 2) {
+          var step = Math.floor((size - 13) / (Math.floor(ver / 7) + 1));
+          var pos = [6];
+          for (var ap = size - 7; ap > 6; ap -= step) pos.splice(1, 0, ap);
+          for (var ai = 0; ai < pos.length; ai++) {
+            for (var aj = 0; aj < pos.length; aj++) {
+              var ar = pos[ai], ac = pos[aj];
+              if ((ar === 6 && ac === 6) || (ar === 6 && ac === size - 7) || (ar === size - 7 && ac === 6)) continue;
+              for (var dr2 = -2; dr2 <= 2; dr2++) {
+                for (var dc2 = -2; dc2 <= 2; dc2++) {
+                  var on2 = Math.abs(dr2) === 2 || Math.abs(dc2) === 2 || (dr2 === 0 && dc2 === 0);
+                  setFunc(ar + dr2, ac + dc2, on2 ? 1 : 0);
+                }
+              }
+            }
+          }
+        }
+        for (var f = 0; f < 9; f++) { setFunc(8, f, 0); setFunc(f, 8, 0); }
+        for (var f2 = 0; f2 < 8; f2++) { setFunc(8, size - 1 - f2, 0); setFunc(size - 1 - f2, 8, 0); }
+        setFunc(size - 8, 8, 1);
+        if (ver >= 7) {
+          var vb = ver << 12, vg = vb;
+          for (var vi = 17; vi >= 12; vi--) if ((vg >>> vi) & 1) vg ^= 0x1f25 << (vi - 12);
+          var vbits = vb | vg;
+          for (var vk = 0; vk < 18; vk++) {
+            var bitv = (vbits >>> vk) & 1;
+            setFunc(Math.floor(vk / 3), size - 11 + (vk % 3), bitv);
+            setFunc(size - 11 + (vk % 3), Math.floor(vk / 3), bitv);
+          }
+        }
+
+        var bitIdx = 0, up = true;
+        for (var col = size - 1; col >= 1; col -= 2) {
+          if (col === 6) col--;
+          for (var step2 = 0; step2 < size; step2++) {
+            var row = up ? (size - 1 - step2) : step2;
+            for (var dx = 0; dx < 2; dx++) {
+              var cc = col - dx;
+              if (!isFunc[row][cc]) {
+                var sb = stream[bitIdx >>> 3] || 0;
+                var bit = (sb >>> (7 - (bitIdx & 7))) & 1;
+                bitIdx++;
+                if ((row + cc) % 2 === 0) bit ^= 1;
+                mod[row][cc] = bit;
+              }
+            }
+          }
+          up = !up;
+        }
+
+        var fmt = (1 << 3) | 0;
+        var fg = fmt << 10;
+        for (var fi = 14; fi >= 10; fi--) if ((fg >>> fi) & 1) fg ^= 0x537 << (fi - 10);
+        var fbits = ((fmt << 10) | fg) ^ 0x5412;
+        var fCoords1 = [[8,0],[8,1],[8,2],[8,3],[8,4],[8,5],[8,7],[8,8],[7,8],[5,8],[4,8],[3,8],[2,8],[1,8],[0,8]];
+        var fCoords2 = [[size-1,8],[size-2,8],[size-3,8],[size-4,8],[size-5,8],[size-6,8],[size-7,8],[8,size-8],[8,size-7],[8,size-6],[8,size-5],[8,size-4],[8,size-3],[8,size-2],[8,size-1]];
+        for (var fk = 0; fk < 15; fk++) {
+          var bval = (fbits >>> fk) & 1;
+          mod[fCoords1[fk][0]][fCoords1[fk][1]] = bval;
+          mod[fCoords2[fk][0]][fCoords2[fk][1]] = bval;
+        }
+
+        var quiet = 4, total = size + quiet * 2;
+        var scale = Math.max(2, Math.floor(px / total));
+        var dim = total * scale;
+        var canvas = document.createElement("canvas");
+        canvas.width = dim; canvas.height = dim;
+        var ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, dim, dim);
+        ctx.fillStyle = "#000000";
+        for (var rr = 0; rr < size; rr++) {
+          for (var cc2 = 0; cc2 < size; cc2++) {
+            if (mod[rr][cc2]) ctx.fillRect((cc2 + quiet) * scale, (rr + quiet) * scale, scale, scale);
+          }
+        }
+        return canvas;
       }
 
-      function renderRealQR(targetImg, text) {
-        if (!targetImg) return;
+      function renderRealQR(targetCanvas, text) {
+        if (!targetCanvas) return;
         var val = String(text || "").trim();
-        if (!val) {
-          targetImg.removeAttribute("src");
-          return;
+        if (!val) return;
+        var generated = makeSubQRCanvas(val, 248);
+        targetCanvas.width = generated.width;
+        targetCanvas.height = generated.height;
+        var ctx = targetCanvas.getContext("2d");
+        if (ctx) {
+          ctx.clearRect(0, 0, targetCanvas.width, targetCanvas.height);
+          ctx.drawImage(generated, 0, 0);
         }
-        targetImg.src = subBasePrefix() + "/sub/qr?data=" + encodeURIComponent(val);
       }
 
       function openQRModal(title, value) {
@@ -567,6 +792,17 @@ function subBasePrefix() {
             var actions = document.createElement("div");
             actions.className = "cfg-actions";
 
+            if (isWireGuardConf(uri)) {
+              var dlBtn = document.createElement("button");
+              dlBtn.type = "button";
+              dlBtn.className = "primary";
+              dlBtn.textContent = "Download .conf";
+              dlBtn.addEventListener("click", function () {
+                downloadWireGuardConf(uri, "");
+              });
+              actions.appendChild(dlBtn);
+            }
+
             var copyBtn = document.createElement("button");
             copyBtn.type = "button";
             copyBtn.textContent = "Copy";
@@ -596,6 +832,15 @@ function subBasePrefix() {
             listEl.appendChild(item);
           });
         }
+      }
+
+      var wgLink = links.find(function (u) { return isWireGuardConf(u); });
+      var downloadConfBtn = document.getElementById("downloadConfBtn");
+      if (downloadConfBtn && wgLink) {
+        downloadConfBtn.style.display = "inline-flex";
+        downloadConfBtn.addEventListener("click", function () {
+          downloadWireGuardConf(wgLink, "");
+        });
       }
 
       var copySubBtn = document.getElementById("copySubBtn");
