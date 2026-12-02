@@ -635,10 +635,14 @@ func buildProtocolSettings(ib store.Inbound, o Options, active []store.Client) m
 			if raw, err := base64.StdEncoding.DecodeString(pubKey); err != nil || len(raw) != 32 {
 				continue
 			}
-			peers = append(peers, map[string]any{
+			peer := map[string]any{
 				"publicKey":  pubKey,
 				"allowedIPs": []string{ClientWGAddress(i)},
-			})
+			}
+			if c.Email != "" {
+				peer["email"] = c.Email
+			}
+			peers = append(peers, peer)
 		}
 		return map[string]any{
 			"secretKey":   o.WGPrivateKey,
