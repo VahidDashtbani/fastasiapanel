@@ -1,8 +1,6 @@
 package xray
 
 import (
-	"crypto/ecdh"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -485,14 +483,20 @@ func buildInbounds(st store.State) []any {
 			"protocol": ib.Protocol,
 			"settings": buildProtocolSettings(ib, o, active),
 		}
-		if ib.Protocol != "wireguard" {
+		if ib.Protocol == "wireguard" {
+			item["sniffing"] = map[string]any{
+				"enabled":      true,
+				"destOverride": []string{"http", "tls", "quic", "fakedns"},
+			}
+			item["streamSettings"] = map[string]any{
+				"security": "none",
+			}
+		} else {
 			item["sniffing"] = map[string]any{
 				"enabled":      sniffEnabled,
 				"destOverride": dests,
 				"routeOnly":    sniffRouteOnly,
 			}
-		}
-		if ib.Protocol != "wireguard" {
 			item["streamSettings"] = buildStreamSettings(o)
 		}
 		list = append(list, item)
@@ -594,22 +598,22 @@ func buildProtocolSettings(ib store.Inbound, o Options, active []store.Client) m
 		peers := make([]any, 0, len(active))
 		for i, c := range active {
 			pubKey := strings.TrimSpace(c.Password)
-			if raw, err := base64.StdEncoding.DecodeString(pubKey); err != nil || len(raw) != 32 {
-				if priv, err := ecdh.X25519().GenerateKey(rand.Reader); err == nil {
-					pubKey = base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes())
-				}
+			if derived, err := DeriveWGPublicKey(c.UUID); err == nil {
+				pubKey = derived
 			}
-			octet3 := (i + 2) / 254
-			octet4 := ((i + 2) % 254) + 1
+			if raw, err := base64.StdEncoding.DecodeString(pubKey); err != nil || len(raw) != 32 {
+				continue
+			}
 			peers = append(peers, map[string]any{
 				"publicKey":  pubKey,
-				"allowedIPs": []string{fmt.Sprintf("10.0.%d.%d/32", octet3, octet4)},
+				"allowedIPs": []string{ClientWGAddress(i)},
 			})
 		}
 		return map[string]any{
-			"secretKey": o.WGPrivateKey,
-			"mtu":       1420,
-			"peers":     peers,
+			"secretKey":   o.WGPrivateKey,
+			"mtu":         1420,
+			"noKernelTun": false,
+			"peers":       peers,
 		}
 	}
 	return map[string]any{}
@@ -756,4 +760,17 @@ func buildStreamSettings(o Options) map[string]any {
 	}
 
 	return stream
+}
+
+func ClientWGAddress(idx int) string {
+	if idx < 0 {
+		idx = 0
+	}
+	n := idx + 2
+	octet3 := n / 254
+	octet4 := (n % 254)
+	if octet4 == 0 {
+		octet4 = 2
+	}
+	return fmt.Sprintf("10.0.%d.%d/32", octet3, octet4)
 }

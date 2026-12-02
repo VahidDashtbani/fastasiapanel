@@ -142,8 +142,9 @@ func BuildLink(in store.Inbound, c store.Client, defaultHost string) string {
 		if peerComment == "" {
 			peerComment = "client"
 		}
-		return fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = 10.0.0.2/32\nDNS = 1.1.1.1, 1.0.0.1\nMTU = 1420\n\n# %s\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = %s:%d\nPersistentKeepalive = 26",
-			clientPriv, peerComment, serverPub, host, targetPort)
+		clientAddr := "10.0.0.2/32"
+		return fmt.Sprintf("[Interface]\nPrivateKey = %s\nAddress = %s\nDNS = 1.1.1.1, 1.0.0.1\nMTU = 1420\n\n# %s\n[Peer]\nPublicKey = %s\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = %s:%d\nPersistentKeepalive = 26",
+			clientPriv, clientAddr, peerComment, serverPub, host, targetPort)
 	case "hysteria2", "hy2":
 		hq := url.Values{}
 		if sni := o.SNI; sni != "" {
