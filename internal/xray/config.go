@@ -642,7 +642,7 @@ func buildProtocolSettings(ib store.Inbound, o Options, active []store.Client) m
 		}
 		return map[string]any{
 			"secretKey":   o.WGPrivateKey,
-			"mtu":         1420,
+			"mtu":         1280,
 			"noKernelTun": true,
 			"peers":       peers,
 		}
