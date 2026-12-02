@@ -348,22 +348,53 @@ func buildOutboundStream(s *store.OutboundStream) map[string]any {
 	return stream
 }
 
-func primaryProxyOutbound(st store.State) string {
+func tunneledInboundTags(st store.State) (string, []string) {
+	tags := enabledTags(st)
+	var primaryProxy string
 	for _, ob := range st.Outbounds {
 		t := strings.TrimSpace(ob.Tag)
 		if ob.Enable && t != "" && t != "direct" && t != "blocked" && t != "api" {
-			return t
+			primaryProxy = t
+			break
 		}
 	}
-	return "direct"
+	if primaryProxy == "" {
+		return "direct", nil
+	}
+
+	seen := map[string]bool{}
+	var tunneled []string
+	for _, r := range st.RoutingRules {
+		obTag := strings.TrimSpace(r.OutboundTag)
+		if !r.Enable || obTag == "" || obTag == "direct" || obTag == "blocked" || obTag == "api" || !tags[obTag] {
+			continue
+		}
+		for _, inTag := range r.InboundTags {
+			inTag = strings.TrimSpace(inTag)
+			if inTag != "" && inTag != "api" && !seen[inTag] {
+				seen[inTag] = true
+				tunneled = append(tunneled, inTag)
+			}
+		}
+	}
+	return primaryProxy, tunneled
 }
 
 func buildRoutingRules(st store.State) []any {
 	tags := enabledTags(st)
-	dnsOutbound := primaryProxyOutbound(st)
+	dnsOutbound, tunneledInbounds := tunneledInboundTags(st)
 	rules := []any{
 		map[string]any{"type": "field", "inboundTag": []string{"api"}, "outboundTag": "api"},
-		map[string]any{"type": "field", "port": "53", "outboundTag": dnsOutbound},
+	}
+	if dnsOutbound != "direct" && len(tunneledInbounds) > 0 {
+		rules = append(rules, map[string]any{
+			"type":        "field",
+			"inboundTag":  tunneledInbounds,
+			"port":        "53",
+			"outboundTag": dnsOutbound,
+		})
+	}
+	rules = append(rules,
 		map[string]any{"type": "field", "port": "443", "network": "udp", "outboundTag": "blocked"},
 		map[string]any{
 			"type":        "field",
@@ -374,7 +405,7 @@ func buildRoutingRules(st store.State) []any {
 			},
 		},
 		map[string]any{"type": "field", "outboundTag": "blocked", "protocol": []string{"bittorrent"}},
-	}
+	)
 
 	sorted := make([]store.RoutingRule, len(st.RoutingRules))
 	copy(sorted, st.RoutingRules)
@@ -486,7 +517,7 @@ func buildInbounds(st store.State) []any {
 		if ib.Protocol == "wireguard" {
 			item["sniffing"] = map[string]any{
 				"enabled":      true,
-				"destOverride": []string{"http", "tls", "quic", "fakedns"},
+				"destOverride": []string{"http", "tls", "quic"},
 			}
 			item["streamSettings"] = map[string]any{
 				"security": "none",
@@ -612,7 +643,7 @@ func buildProtocolSettings(ib store.Inbound, o Options, active []store.Client) m
 		return map[string]any{
 			"secretKey":   o.WGPrivateKey,
 			"mtu":         1420,
-			"noKernelTun": false,
+			"noKernelTun": true,
 			"peers":       peers,
 		}
 	}
