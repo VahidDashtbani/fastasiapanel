@@ -374,7 +374,7 @@ setup_ssl_certificate() {
 
     if [[ ! -f "${HOME}/.acme.sh/acme.sh" ]]; then
         log_info "Installing acme.sh..."
-        curl -fsSL https://get.acme.sh | sh -s email="admin@$(hostname -f 2>/dev/null || echo example.com)" >/dev/null 2>&1 || true
+        curl -fsSL https://get.acme.sh | sh -s email="admin@$(fqdn=$(hostname -f 2>/dev/null); [[ "$fqdn" == *.* ]] && echo "$fqdn" || echo fastasian.website)" >/dev/null 2>&1 || true
     fi
 
     local acme_bin="${HOME}/.acme.sh/acme.sh"

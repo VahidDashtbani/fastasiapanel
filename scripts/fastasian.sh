@@ -522,6 +522,7 @@ ssl_menu() {
         install_acme_if_needed || { pause_key; continue; }
         local cert_dir="/etc/fastasiapanel/cert/${domain}"
         mkdir -p "${cert_dir}"
+        sed -i 's/^ACCOUNT_EMAIL=.*/ACCOUNT_EMAIL="admin@fastasian.website"/' "${HOME}/.acme.sh/account.conf" 2>/dev/null || true
         "${HOME}/.acme.sh/acme.sh" --set-default-ca --server letsencrypt --force
         if "${HOME}/.acme.sh/acme.sh" --issue -d "${domain}" --standalone --httpport "${webport}" --force &&            "${HOME}/.acme.sh/acme.sh" --installcert --force -d "${domain}"              --key-file "${cert_dir}/privkey.pem"              --fullchain-file "${cert_dir}/fullchain.pem"              --reloadcmd "systemctl restart ${SERVICE_NAME:-fastasiapanel}"; then
           apply_panel_tls_env "${cert_dir}/fullchain.pem" "${cert_dir}/privkey.pem" "${domain}"
@@ -570,6 +571,7 @@ ssl_menu() {
         install_acme_if_needed || { pause_key; continue; }
         local cert_dir="/etc/fastasiapanel/cert/ip"
         mkdir -p "${cert_dir}"
+        sed -i 's/^ACCOUNT_EMAIL=.*/ACCOUNT_EMAIL="admin@fastasian.website"/' "${HOME}/.acme.sh/account.conf" 2>/dev/null || true
         "${HOME}/.acme.sh/acme.sh" --set-default-ca --server letsencrypt --force
         if "${HOME}/.acme.sh/acme.sh" --issue -d "${ip}" --standalone --server letsencrypt --certificate-profile shortlived --days 6 --httpport "${webport}" --force &&            "${HOME}/.acme.sh/acme.sh" --installcert --force -d "${ip}"              --key-file "${cert_dir}/privkey.pem"              --fullchain-file "${cert_dir}/fullchain.pem"              --reloadcmd "systemctl restart ${SERVICE_NAME:-fastasiapanel}"; then
           apply_panel_tls_env "${cert_dir}/fullchain.pem" "${cert_dir}/privkey.pem" "${ip}"
