@@ -666,3 +666,32 @@ input.ltr, .ltr { direction: ltr; text-align: left; }
   .cl-actions { gap: 3px; }
   .cl-actions .icon-btn { padding: 3px 6px; font-size: 11px; }
 }
+
+
+/* Bulk Actions Toolbar & Multi-select */
+.cl-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: rgba(59, 130, 246, 0.12);
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+.cl-bulk-info { font-size: 12.5px; }
+.cl-bulk-btns { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.clients-compact-table tr.is-selected { background: rgba(59, 130, 246, 0.08) !important; }
+.cl-col-check input[type="checkbox"], #clSelectAll, #clSelectAllMobile { width: 15px; height: 15px; cursor: pointer; accent-color: var(--accent, #3b82f6); }
+
+@media (max-width: 820px) {
+  .clients-compact-table tbody tr.cl-row {
+    grid-template-columns: 24px 1fr auto !important;
+    grid-template-areas:
+      "chk main expiry"
+      "chk usage actions" !important;
+  }
+  .cl-col-check { grid-area: chk; display: flex !important; align-items: center; justify-content: center; }
+}

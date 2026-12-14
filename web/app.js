@@ -483,14 +483,40 @@
     });
     filterBar = filterBar.replace('All: <b>' + activeCnt + '</b>', 'All: <b>' + totalAll + '</b>');
 
-    var html = filterBar +
+    state.clSelected = state.clSelected || {};
+    var visibleIds = rows.map(function (r) { return String(r.c.id); });
+    var selectedCount = 0;
+    visibleIds.forEach(function (id) { if (state.clSelected[id]) selectedCount++; });
+    var allChecked = visibleIds.length > 0 && selectedCount === visibleIds.length;
+
+    var bulkBar = '<div id="clBulkBar" class="cl-bulk-bar" style="display:' + (selectedCount > 0 ? 'flex' : 'none') + ';">' +
+      '<div class="cl-bulk-info">' +
+        '<label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;">' +
+          '<input type="checkbox" id="clSelectAllMobile"' + (allChecked ? ' checked' : '') + '>' +
+          '<span>Selected: <b id="clSelectedNum">' + selectedCount + '</b> / ' + visibleIds.length + '</span>' +
+        '</label>' +
+      '</div>' +
+      '<div class="cl-bulk-btns">' +
+        '<button type="button" class="btn sec sm" data-bulk="enable">Enable</button>' +
+        '<button type="button" class="btn sec sm" data-bulk="disable">Disable</button>' +
+        '<button type="button" class="btn sec sm" data-bulk="extend">+ Extend Days</button>' +
+        '<button type="button" class="btn sec sm" data-bulk="reset">Reset Traffic</button>' +
+        '<button type="button" class="btn danger sm" data-bulk="delete">Delete</button>' +
+        '<button type="button" class="icon-btn" id="clClearSelBtn" title="Clear Selection">✕</button>' +
+      '</div>' +
+    '</div>';
+
+    var html = filterBar + bulkBar +
       '<div class="card cl-table-card" style="overflow-x:auto"><table class="clients-compact-table"><thead><tr>' +
+      '<th style="width:32px;text-align:center;"><input type="checkbox" id="clSelectAll"' + (allChecked ? ' checked' : '') + ' title="Select All"></th>' +
       '<th>Client</th><th>Traffic &amp; Speed</th><th>Expiry &amp; Limits</th><th>Actions</th>' +
       '</tr></thead><tbody>';
 
     rows.forEach(function (item) {
       var ib = item.ib;
       var c = item.c;
+      var cidStr = String(c.id);
+      var isSel = Boolean(state.clSelected[cidStr]);
       var used = (c.up || 0) + (c.down || 0);
       var pct = c.total_bytes > 0 ? Math.min(100, Math.round(used * 100 / c.total_bytes)) : 0;
       var barCls = pct >= 100 ? 'full' : pct >= 85 ? 'high' : '';
@@ -517,7 +543,8 @@
         ? '<button class="icon-btn" data-act="copy-sub" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '" title="Copy Subscription">Sub</button>'
         : '';
 
-      html += '<tr class="cl-row ' + (c.enable ? '' : 'is-disabled') + '">' +
+      html += '<tr class="cl-row ' + (c.enable ? '' : 'is-disabled') + (isSel ? ' is-selected' : '') + '">' +
+        '<td class="cl-col-check" style="text-align:center;"><input type="checkbox" class="cl-row-chk" data-cid="' + esc(cidStr) + '"' + (isSel ? ' checked' : '') + '></td>' +
         '<td class="cl-col-main">' +
           '<div class="cl-main-wrap">' +
             '<button class="switch sm ' + (c.enable ? 'on' : '') + '" data-act="toggle-client" data-cid="' + esc(c.id) + '" title="Enable / Disable"></button>' +
@@ -542,6 +569,154 @@
 
     html += '</tbody></table></div>';
     view.innerHTML = html;
+
+    function syncBulkSelectionUI() {
+      var cnt = 0;
+      visibleIds.forEach(function (id) { if (state.clSelected[id]) cnt++; });
+      var bar = document.getElementById('clBulkBar');
+      var numEl = document.getElementById('clSelectedNum');
+      var selAll = document.getElementById('clSelectAll');
+      var selAllMob = document.getElementById('clSelectAllMobile');
+      if (bar) bar.style.display = cnt > 0 ? 'flex' : 'none';
+      if (numEl) numEl.textContent = String(cnt);
+      var allNow = visibleIds.length > 0 && cnt === visibleIds.length;
+      if (selAll) selAll.checked = allNow;
+      if (selAllMob) selAllMob.checked = allNow;
+    }
+
+    function setAllVisible(checked) {
+      visibleIds.forEach(function (id) {
+        if (checked) state.clSelected[id] = true;
+        else delete state.clSelected[id];
+      });
+      view.querySelectorAll('.cl-row-chk').forEach(function (chk) {
+        chk.checked = checked;
+        var tr = chk.closest('tr');
+        if (tr) tr.classList.toggle('is-selected', checked);
+      });
+      syncBulkSelectionUI();
+    }
+
+    var selAllEl = document.getElementById('clSelectAll');
+    if (selAllEl) selAllEl.addEventListener('change', function (e) { setAllVisible(e.target.checked); });
+    var selAllMobEl = document.getElementById('clSelectAllMobile');
+    if (selAllMobEl) selAllMobEl.addEventListener('change', function (e) { setAllVisible(e.target.checked); });
+
+    var clearSelBtn = document.getElementById('clClearSelBtn');
+    if (clearSelBtn) clearSelBtn.addEventListener('click', function () {
+      state.clSelected = {};
+      setAllVisible(false);
+    });
+
+    view.querySelectorAll('.cl-row-chk').forEach(function (chk) {
+      chk.addEventListener('change', function () {
+        var cid = chk.getAttribute('data-cid');
+        if (chk.checked) state.clSelected[cid] = true;
+        else delete state.clSelected[cid];
+        var tr = chk.closest('tr');
+        if (tr) tr.classList.toggle('is-selected', chk.checked);
+        syncBulkSelectionUI();
+      });
+    });
+
+    view.querySelectorAll('[data-bulk]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var action = btn.getAttribute('data-bulk');
+        var targets = rows.filter(function (r) { return Boolean(state.clSelected[String(r.c.id)]); });
+        if (!targets.length) return;
+
+        var extendDays = 0;
+        if (action === 'extend') {
+          var rawDays = prompt('Enter number of days to extend for ' + targets.length + ' selected clients:', '30');
+          if (rawDays === null) return;
+          extendDays = parseInt(rawDays, 10);
+          if (!extendDays || extendDays <= 0) {
+            toast('Please enter a valid positive number of days', true);
+            return;
+          }
+        } else if (action === 'delete') {
+          if (!confirm('Are you sure you want to permanently DELETE ' + targets.length + ' selected clients?')) return;
+        } else if (action === 'reset') {
+          if (!confirm('Reset traffic usage for ' + targets.length + ' selected clients?')) return;
+        }
+
+        var allBulkBtns = view.querySelectorAll('[data-bulk]');
+        allBulkBtns.forEach(function (b) { b.disabled = true; });
+        var origLabel = btn.textContent;
+        var done = 0;
+        var failed = 0;
+
+        (async function runBulk() {
+          for (var i = 0; i < targets.length; i++) {
+            var item = targets[i];
+            var cl = item.c;
+            var ib = item.ib;
+            btn.textContent = (i + 1) + '/' + targets.length + '...';
+            try {
+              if (action === 'delete') {
+                await api('DELETE', 'clients/' + encodeURIComponent(cl.id));
+                delete state.clSelected[String(cl.id)];
+              } else if (action === 'reset') {
+                await api('POST', 'clients/' + encodeURIComponent(cl.id) + '/reset');
+              } else if (action === 'enable' || action === 'disable') {
+                var wantEnable = (action === 'enable');
+                if (Boolean(cl.enable) !== wantEnable) {
+                  await api('PUT', 'clients/' + encodeURIComponent(cl.id), {
+                    inbound_id: ib.id,
+                    email: cl.email,
+                    uuid: cl.uuid || '',
+                    sub_id: cl.sub_id || '',
+                    total_bytes: cl.total_bytes || 0,
+                    expiry_at: cl.expiry_at || 0,
+                    limit_ip: cl.limit_ip || 0,
+                    reset: cl.reset || 0,
+                    quota_group: cl.quota_group || '',
+                    hwid: cl.hwid || '',
+                    comment: cl.comment || '',
+                    flow: cl.flow || '',
+                    enable: wantEnable
+                  });
+                }
+              } else if (action === 'extend') {
+                var addMs = extendDays * 86400 * 1000;
+                var curExp = Number(cl.expiry_at || 0);
+                var newExp = 0;
+                if (curExp < 0) {
+                  newExp = curExp - addMs;
+                } else if (curExp > Date.now()) {
+                  newExp = curExp + addMs;
+                } else {
+                  newExp = Date.now() + addMs;
+                }
+                await api('PUT', 'clients/' + encodeURIComponent(cl.id), {
+                  inbound_id: ib.id,
+                  email: cl.email,
+                  uuid: cl.uuid || '',
+                  sub_id: cl.sub_id || '',
+                  total_bytes: cl.total_bytes || 0,
+                  expiry_at: newExp,
+                  limit_ip: cl.limit_ip || 0,
+                  reset: cl.reset || 0,
+                  quota_group: cl.quota_group || '',
+                  hwid: cl.hwid || '',
+                  comment: cl.comment || '',
+                  flow: cl.flow || '',
+                  enable: Boolean(cl.enable)
+                });
+              }
+              done++;
+            } catch (_) {
+              failed++;
+            }
+          }
+          btn.textContent = origLabel;
+          allBulkBtns.forEach(function (b) { b.disabled = false; });
+          toast('Bulk ' + action + ': ' + done + ' succeeded' + (failed ? ', ' + failed + ' failed' : ''), failed > 0 && done === 0);
+          renderClients(true);
+        })();
+      });
+    });
+
     view.querySelectorAll('[data-cl-st]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.clStatusFilter = btn.getAttribute('data-cl-st');
