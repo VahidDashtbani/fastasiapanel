@@ -484,16 +484,29 @@
     filterBar = filterBar.replace('All: <b>' + activeCnt + '</b>', 'All: <b>' + totalAll + '</b>');
 
     state.clSelected = state.clSelected || {};
-    var visibleIds = rows.map(function (r) { return String(r.c.id); });
-    var selectedCount = 0;
-    visibleIds.forEach(function (id) { if (state.clSelected[id]) selectedCount++; });
-    var allChecked = visibleIds.length > 0 && selectedCount === visibleIds.length;
+    var pageSize = 50;
+    var totalFiltered = rows.length;
+    var totalPages = Math.max(1, Math.ceil(totalFiltered / pageSize));
+    var curPage = parseInt(state.clPage || 1, 10);
+    if (curPage < 1) curPage = 1;
+    if (curPage > totalPages) curPage = totalPages;
+    state.clPage = curPage;
 
-    var bulkBar = '<div id="clBulkBar" class="cl-bulk-bar" style="display:' + (selectedCount > 0 ? 'flex' : 'none') + ';">' +
+    var startIdx = (curPage - 1) * pageSize;
+    var endIdx = Math.min(startIdx + pageSize, totalFiltered);
+    var pageRows = rows.slice(startIdx, endIdx);
+
+    var visibleIds = pageRows.map(function (r) { return String(r.c.id); });
+    var totalSelectedCount = Object.keys(state.clSelected).filter(function (k) { return state.clSelected[k]; }).length;
+    var pageSelectedCount = 0;
+    visibleIds.forEach(function (id) { if (state.clSelected[id]) pageSelectedCount++; });
+    var allChecked = visibleIds.length > 0 && pageSelectedCount === visibleIds.length;
+
+    var bulkBar = '<div id="clBulkBar" class="cl-bulk-bar" style="display:' + (totalSelectedCount > 0 ? 'flex' : 'none') + ';">' +
       '<div class="cl-bulk-info">' +
         '<label style="display:inline-flex;align-items:center;gap:6px;margin:0;cursor:pointer;">' +
           '<input type="checkbox" id="clSelectAllMobile"' + (allChecked ? ' checked' : '') + '>' +
-          '<span>Selected: <b id="clSelectedNum">' + selectedCount + '</b> / ' + visibleIds.length + '</span>' +
+          '<span>Selected: <b id="clSelectedNum">' + totalSelectedCount + '</b></span>' +
         '</label>' +
       '</div>' +
       '<div class="cl-bulk-btns">' +
@@ -508,11 +521,11 @@
 
     var html = filterBar + bulkBar +
       '<div class="card cl-table-card" style="overflow-x:auto"><table class="clients-compact-table"><thead><tr>' +
-      '<th style="width:32px;text-align:center;"><input type="checkbox" id="clSelectAll"' + (allChecked ? ' checked' : '') + ' title="Select All"></th>' +
+      '<th style="width:32px;text-align:center;"><input type="checkbox" id="clSelectAll"' + (allChecked ? ' checked' : '') + ' title="Select All on Page"></th>' +
       '<th>Client</th><th>Traffic &amp; Speed</th><th>Expiry &amp; Limits</th><th>Actions</th>' +
       '</tr></thead><tbody>';
 
-    rows.forEach(function (item) {
+    pageRows.forEach(function (item) {
       var ib = item.ib;
       var c = item.c;
       var cidStr = String(c.id);
@@ -568,18 +581,49 @@
     });
 
     html += '</tbody></table></div>';
+
+    if (totalFiltered > pageSize) {
+      var pageBtns = '';
+      var winStart = Math.max(1, curPage - 2);
+      var winEnd = Math.min(totalPages, curPage + 2);
+      if (winStart > 1) pageBtns += '<button type="button" class="icon-btn cl-pg-btn" data-cl-pg="1">1</button>' + (winStart > 2 ? '<span class="cl-pg-dots">…</span>' : '');
+      for (var p = winStart; p <= winEnd; p++) {
+        pageBtns += '<button type="button" class="icon-btn cl-pg-btn ' + (p === curPage ? 'active' : '') + '" data-cl-pg="' + p + '">' + p + '</button>';
+      }
+      if (winEnd < totalPages) pageBtns += (winEnd < totalPages - 1 ? '<span class="cl-pg-dots">…</span>' : '') + '<button type="button" class="icon-btn cl-pg-btn" data-cl-pg="' + totalPages + '">' + totalPages + '</button>';
+
+      html += '<div class="cl-pagination-bar">' +
+        '<span class="cl-pg-info num">Showing <b>' + (startIdx + 1) + '–' + endIdx + '</b> of <b>' + totalFiltered + '</b></span>' +
+        '<div class="cl-pg-controls">' +
+          '<button type="button" class="icon-btn cl-pg-btn" data-cl-pg="' + (curPage - 1) + '"' + (curPage <= 1 ? ' disabled' : '') + '>‹ Prev</button>' +
+          pageBtns +
+          '<button type="button" class="icon-btn cl-pg-btn" data-cl-pg="' + (curPage + 1) + '"' + (curPage >= totalPages ? ' disabled' : '') + '>Next ›</button>' +
+        '</div>' +
+      '</div>';
+    }
+
     view.innerHTML = html;
 
+    view.querySelectorAll('[data-cl-pg]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (btn.disabled) return;
+        state.clPage = parseInt(btn.getAttribute('data-cl-pg'), 10) || 1;
+        renderClientsTable(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+
     function syncBulkSelectionUI() {
-      var cnt = 0;
-      visibleIds.forEach(function (id) { if (state.clSelected[id]) cnt++; });
+      var totalCnt = Object.keys(state.clSelected).filter(function (k) { return state.clSelected[k]; }).length;
+      var pageCnt = 0;
+      visibleIds.forEach(function (id) { if (state.clSelected[id]) pageCnt++; });
       var bar = document.getElementById('clBulkBar');
       var numEl = document.getElementById('clSelectedNum');
       var selAll = document.getElementById('clSelectAll');
       var selAllMob = document.getElementById('clSelectAllMobile');
-      if (bar) bar.style.display = cnt > 0 ? 'flex' : 'none';
-      if (numEl) numEl.textContent = String(cnt);
-      var allNow = visibleIds.length > 0 && cnt === visibleIds.length;
+      if (bar) bar.style.display = totalCnt > 0 ? 'flex' : 'none';
+      if (numEl) numEl.textContent = String(totalCnt);
+      var allNow = visibleIds.length > 0 && pageCnt === visibleIds.length;
       if (selAll) selAll.checked = allNow;
       if (selAllMob) selAllMob.checked = allNow;
     }
@@ -720,6 +764,7 @@
     view.querySelectorAll('[data-cl-st]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.clStatusFilter = btn.getAttribute('data-cl-st');
+        state.clPage = 1;
         renderClientsTable(false);
       });
     });
@@ -769,10 +814,12 @@
 
       document.getElementById('clIbFilter').addEventListener('change', function (e) {
         state.clInboundFilter = e.target.value;
+        state.clPage = 1;
         renderClientsTable(false);
       });
       document.getElementById('clSearch').addEventListener('input', function (e) {
         state.clQuery = e.target.value.trim();
+        state.clPage = 1;
         renderClientsTable(false);
       });
 
