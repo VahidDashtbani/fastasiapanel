@@ -896,9 +896,26 @@
     });
 
     var defaultFlow = c ? c.flow : ((targetIb && (targetIb.options || {}).security === 'reality') ? 'xtls-rprx-vision' : '');
+    var initialUuid = c ? (c.uuid || '') : (typeof fapGenUUIDv4 === 'function' ? fapGenUUIDv4() : '');
+    var initialClientJson = c ? JSON.stringify({
+      email: c.email || '',
+      uuid: c.uuid || '',
+      sub_id: c.sub_id || '',
+      total_bytes: c.total_bytes || 0,
+      expiry_at: c.expiry_at || 0,
+      limit_ip: c.limit_ip || 0,
+      reset: c.reset || 0,
+      quota_group: c.quota_group || '',
+      hwid: c.hwid || '',
+      comment: c.comment || '',
+      flow: c.flow || '',
+      enable: Boolean(c.enable)
+    }, null, 2) : '';
+
     var body = '<div class="grid2">' +
       ibSelectHTML +
       '<label>Email / Client Name<div style="display:flex;gap:6px;margin-top:5px;"><input style="margin-top:0;" class="ltr" name="email" value="' + esc(c ? c.email : '') + '" required><button type="button" class="btn sec sm" id="genClientEmailBtn" title="Generate random username" style="flex-shrink:0;">Random</button></div></label>' +
+      '<label>UUID / Password<input class="ltr" name="uuid" value="' + esc(initialUuid) + '" placeholder="Client UUID"></label>' +
       (!c ? '<label>Bulk Count<input class="ltr" name="bulk_count" type="number" min="1" max="200" value="1"></label>' :
         '<label>Subscription ID<input class="ltr" name="sub_id" value="' + esc(c.sub_id || '') + '"></label>') +
       '<label>Traffic Limit (GB)<input class="ltr" name="gb" type="number" min="0" step="0.1" placeholder="0 = Unlimited" value="' + gb + '">' +
@@ -925,6 +942,13 @@
       '<label class="span2">Comment<input name="comment" value="' + esc(c ? c.comment : '') + '"></label>' +
       '<label class="span2"><input name="start_first" type="checkbox"' + (startAfterFirst ? ' checked' : '') + '> Start expiry timer on first connection</label>' +
       '<label class="span2"><input name="enable" type="checkbox"' + (!c || c.enable ? ' checked' : '') + '> Enable Client</label>' +
+      (c ? '<div class="span2" style="margin-top:6px;border-top:1px solid var(--border, #2a2f3a);padding-top:10px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
+        '<span style="font-weight:600;font-size:13px;">Client JSON Config</span>' +
+        '<button type="button" class="btn sec sm" id="formatClientJsonBtn">Format JSON</button>' +
+        '</div>' +
+        '<textarea class="mono ltr" name="client_json" rows="9" style="width:100%;font-family:monospace;font-size:12px;">' + esc(initialClientJson) + '</textarea>' +
+        '</div>' : '') +
       '</div>';
 
     var form = openModal(c ? 'Edit Client' : 'New Client', body, function (f, setErr) {
@@ -940,6 +964,7 @@
       var payload = {
         inbound_id: chosenIbId,
         email: el.email.value.trim(),
+        uuid: el.uuid ? el.uuid.value.trim() : '',
         sub_id: el.sub_id ? el.sub_id.value.trim() : '',
         bulk_count: el.bulk_count ? (parseInt(el.bulk_count.value, 10) || 1) : 1,
         total_bytes: total,
@@ -952,6 +977,19 @@
         flow: el.flow && !document.getElementById('flowField').hidden ? el.flow.value : '',
         enable: el.enable.checked
       };
+      if (c && el.client_json) {
+        try {
+          var parsedJson = JSON.parse(el.client_json.value);
+          if (!parsedJson || typeof parsedJson !== 'object' || Array.isArray(parsedJson)) {
+            setErr('Invalid Client JSON object');
+            return;
+          }
+          payload = Object.assign({}, payload, parsedJson, { inbound_id: chosenIbId });
+        } catch (jsonErr) {
+          setErr('Client JSON syntax error: ' + jsonErr.message);
+          return;
+        }
+      }
       var req = c ? api('PUT', 'clients/' + c.id, payload) : api('POST', 'clients', payload);
       req.then(function () {
         closeModal();
@@ -961,11 +999,65 @@
       }).catch(function (e) { setErr(e.message); });
     });
 
+    if (form && form.dataset) {
+      form.dataset.fapManagedClientModal = c ? 'edit' : 'new';
+    }
+
+    function syncFormFieldsToClientJson() {
+      if (!c || !form.elements.client_json) return;
+      try {
+        var cur = JSON.parse(form.elements.client_json.value || '{}');
+        var el = form.elements;
+        var total = el.gb.value ? Math.round(parseFloat(el.gb.value) * Math.pow(1024, 3)) : 0;
+        var days = parseInt(el.days.value, 10) || 0;
+        var exp = 0;
+        if (days > 0) {
+          var durMs = days * 86400 * 1000;
+          exp = el.start_first.checked ? -durMs : (Date.now() + durMs);
+        }
+        cur.email = el.email.value.trim();
+        if (el.uuid) cur.uuid = el.uuid.value.trim();
+        if (el.sub_id) cur.sub_id = el.sub_id.value.trim();
+        cur.total_bytes = total;
+        cur.expiry_at = exp;
+        cur.limit_ip = parseInt(el.limit_ip.value, 10) || 0;
+        cur.reset = parseInt(el.reset.value, 10) || 0;
+        cur.quota_group = el.quota_group.value;
+        cur.hwid = el.hwid.value.trim();
+        cur.comment = el.comment.value.trim();
+        cur.flow = el.flow && !document.getElementById('flowField').hidden ? el.flow.value : '';
+        cur.enable = el.enable.checked;
+        form.elements.client_json.value = JSON.stringify(cur, null, 2);
+      } catch (_) {}
+    }
+
+    if (c && form.elements.client_json) {
+      ['email', 'uuid', 'sub_id', 'gb', 'days', 'limit_ip', 'reset', 'quota_group', 'hwid', 'comment', 'flow', 'start_first', 'enable'].forEach(function (fieldName) {
+        if (form.elements[fieldName]) {
+          form.elements[fieldName].addEventListener('input', syncFormFieldsToClientJson);
+          form.elements[fieldName].addEventListener('change', syncFormFieldsToClientJson);
+        }
+      });
+      var fmtJsonBtn = document.getElementById('formatClientJsonBtn');
+      if (fmtJsonBtn) {
+        fmtJsonBtn.addEventListener('click', function () {
+          try {
+            var obj = JSON.parse(form.elements.client_json.value);
+            form.elements.client_json.value = JSON.stringify(obj, null, 2);
+            toast('JSON formatted');
+          } catch (err) {
+            toast('Invalid JSON: ' + err.message, true);
+          }
+        });
+      }
+    }
+
     var genEmailBtn = document.getElementById('genClientEmailBtn');
     if (genEmailBtn) {
       genEmailBtn.addEventListener('click', function () {
         var rnd = Math.random().toString(36).slice(2, 8);
         form.elements.email.value = 'user_' + rnd;
+        syncFormFieldsToClientJson();
       });
     }
     form.querySelectorAll('[data-preset-gb]').forEach(function (b) {
@@ -2477,10 +2569,14 @@ function fapEnhanceClientModalFields() {
   for (var i = 0; i < modals.length; i++) {
     var m = modals[i];
     if (m.id === 'fapInboundJsonModal') continue;
+    if (m.dataset && m.dataset.fapManagedClientModal) continue;
+    if (m.querySelector && m.querySelector('[data-fap-managed-client-modal]')) continue;
     var rect = m.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) continue;
     var txt = (m.textContent || '').toLowerCase();
-    if (!txt.includes('client') && !txt.includes('uuid') && !txt.includes('email')) continue;
+    // Skip Outbound modals and Edit modals completely so UUIDs are never auto-generated there
+    if (txt.includes('outbound') || txt.includes('edit client') || txt.includes('edit outbound')) continue;
+    if (!txt.includes('new client')) continue;
 
     var inputs = Array.from(m.querySelectorAll('input'));
     var emailInp = null;
@@ -2497,7 +2593,8 @@ function fapEnhanceClientModalFields() {
       }
     }
 
-    if (emailInp && !emailInp.dataset.fapRandWired) {
+    // Only add Random button if no Random button already exists in this modal
+    if (emailInp && !emailInp.dataset.fapRandWired && !m.querySelector('#genClientEmailBtn, .fap-rand-email-btn')) {
       emailInp.dataset.fapRandWired = '1';
       var btn = document.createElement('button');
       btn.type = 'button';
