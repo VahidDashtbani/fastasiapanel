@@ -42,7 +42,9 @@ type App struct {
 }
 
 func New(cfg config.Config, st *store.Store, au *auth.Manager, xr *xray.Manager, assets fs.FS, version string) *App {
-	return &App{cfg: cfg, st: st, au: au, xr: xr, assets: assets, version: version, started: time.Now()}
+	app := &App{cfg: cfg, st: st, au: au, xr: xr, assets: assets, version: version, started: time.Now()}
+	app.startTelegramBot()
+	return app
 }
 
 type clientView struct {
@@ -257,6 +259,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET "+b+"/api/reality/keys", req(a.realityKeys))
 	mux.HandleFunc("GET "+b+"/api/settings", req(a.getSettings))
 	mux.HandleFunc("POST "+b+"/api/settings", req(a.saveSettings))
+	mux.HandleFunc("POST "+b+"/api/telegram/test", req(a.testTelegramBot))
 
 	mux.HandleFunc("GET "+b+"/api/inbounds", a.protect("inbounds:read", a.listInbounds))
 	mux.HandleFunc("POST "+b+"/api/inbounds", a.protect("inbounds:write", a.createInbound))

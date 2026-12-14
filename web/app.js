@@ -2319,6 +2319,17 @@ function renderRouting() {
         '<label class="span2"><input name="fail2ban" type="checkbox"' + (cfg.fail2ban === 'true' ? ' checked' : '') + '> Enable Fail2ban brute-force IP protection</label>' +
         '<div class="span2"><button class="btn" type="submit">Save Settings</button></div></form></div>' +
 
+        '<div class="card pad"><h3>Telegram Bot Management</h3>' +
+        '<p class="hint" style="margin-top:-4px;margin-bottom:10px">Connect your Telegram bot to manage clients, check server status, and receive backups. <b>Only the specified Admin Chat ID(s)</b> will receive replies from the bot.</p>' +
+        '<form id="tgForm" class="grid2">' +
+        '<label class="span2"><input name="telegram_bot_enabled" type="checkbox"' + (cfg.telegram_bot_enabled === 'true' ? ' checked' : '') + '> Enable Telegram Management Bot</label>' +
+        '<label>Bot Token (from @BotFather)<input class="ltr" type="password" autocomplete="off" name="telegram_bot_token" placeholder="1234567890:AAH..." value="' + esc(cfg.telegram_bot_token || '') + '"></label>' +
+        '<label>Allowed Admin Chat ID(s)<input class="ltr" name="telegram_chat_id" placeholder="e.g. 123456789" value="' + esc(cfg.telegram_chat_id || '') + '"></label>' +
+        '<div class="span2" style="display:flex;gap:8px;flex-wrap:wrap">' +
+          '<button class="btn" type="submit">Save Telegram Settings</button>' +
+          '<button class="btn sec" type="button" id="tgTestBtn">Test &amp; Send Hello</button>' +
+        '</div></form></div>' +
+
         '<div class="card pad"><h3>Change Admin Password</h3><form id="pwForm" class="grid2">' +
         '<label class="span2">Current Password<input name="old" type="password" autocomplete="current-password" required></label>' +
         '<label>New Password (min 8 chars)<input name="n1" type="password" autocomplete="new-password" minlength="8" required></label>' +
@@ -2344,6 +2355,40 @@ function renderRouting() {
           xray_access_log: f.xray_access_log.checked ? 'true' : 'false',
           fail2ban: f.fail2ban.checked ? 'true' : 'false'
         }).then(function () { toast('Settings saved'); }).catch(fail);
+      });
+
+      document.getElementById('tgForm').addEventListener('submit', function (e) {
+        e.preventDefault();
+        var f = e.target.elements;
+        var tokenVal = f.telegram_bot_token.value.trim();
+        var chatVal = f.telegram_chat_id.value.trim();
+        var enabledVal = f.telegram_bot_enabled.checked;
+        if (enabledVal && (!tokenVal || !chatVal)) {
+          toast('Both Bot Token and Admin Chat ID are required to enable the bot', true);
+          return;
+        }
+        api('POST', 'settings', {
+          telegram_bot_enabled: enabledVal ? 'true' : 'false',
+          telegram_bot_token: tokenVal,
+          telegram_chat_id: chatVal
+        }).then(function () { toast('Telegram Bot settings saved'); }).catch(fail);
+      });
+
+      document.getElementById('tgTestBtn').addEventListener('click', function () {
+        var f = document.getElementById('tgForm').elements;
+        var tokenVal = f.telegram_bot_token.value.trim();
+        var chatVal = f.telegram_chat_id.value.trim();
+        if (!tokenVal || !chatVal) {
+          toast('Enter Bot Token and Admin Chat ID first', true);
+          return;
+        }
+        var btn = document.getElementById('tgTestBtn');
+        btn.disabled = true;
+        btn.textContent = 'Testing...';
+        api('POST', 'telegram/test', { token: tokenVal, chat_id: chatVal })
+          .then(function () { toast('Connected! Check your Telegram messages.'); })
+          .catch(fail)
+          .finally(function () { btn.disabled = false; btn.textContent = 'Test & Send Hello'; });
       });
 
       document.getElementById('pwForm').addEventListener('submit', function (e) {
