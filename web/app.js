@@ -2371,7 +2371,7 @@ function renderRouting() {
           telegram_bot_enabled: enabledVal ? 'true' : 'false',
           telegram_bot_token: tokenVal,
           telegram_chat_id: chatVal
-        }).then(function () { toast('Telegram Bot settings saved'); }).catch(fail);
+        }).then(function () { toast(enabledVal ? 'Telegram Bot saved & enabled!' : 'Telegram Bot settings saved (currently disabled)'); }).catch(fail);
       });
 
       document.getElementById('tgTestBtn').addEventListener('click', function () {

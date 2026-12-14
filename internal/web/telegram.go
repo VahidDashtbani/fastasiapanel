@@ -69,16 +69,24 @@ func (a *App) telegramConfig() (enabled bool, token string, allowedChats map[int
 	return enabled, token, allowedChats
 }
 
+func (w *tgBotWorker) deleteWebhook(token string) {
+	resp, err := w.client.Get("https://api.telegram.org/bot" + token + "/deleteWebhook?drop_pending_updates=false")
+	if err == nil && resp != nil {
+		resp.Body.Close()
+	}
+}
+
 func (w *tgBotWorker) loop() {
 	var lastToken string
 	for {
 		enabled, token, allowed := w.app.telegramConfig()
 		if !enabled || token == "" || len(allowed) == 0 {
 			lastToken = ""
-			time.Sleep(3 * time.Second)
+			time.Sleep(2 * time.Second)
 			continue
 		}
 		if token != lastToken {
+			w.deleteWebhook(token)
 			w.mu.Lock()
 			w.offset = 0
 			w.mu.Unlock()
