@@ -433,7 +433,9 @@
     var y = window.scrollY;
     var q = state.clQuery.toLowerCase();
     var ibFilter = state.clInboundFilter;
+    var statusFilter = state.clStatusFilter || 'all';
     var rows = [];
+    var onlineCnt = 0, activeCnt = 0, totTraffic = 0;
 
     state.inbounds.forEach(function (ib) {
       if (ibFilter && ib.id !== ibFilter) return;
@@ -445,70 +447,107 @@
                       (ib.remark || ib.tag || '').toLowerCase().indexOf(q) !== -1;
           if (!match) return;
         }
+        if (c.online) onlineCnt++;
+        if (c.enable) activeCnt++;
+        totTraffic += (c.up || 0) + (c.down || 0);
+
+        if (statusFilter === 'online' && !c.online) return;
+        if (statusFilter === 'active' && !c.enable) return;
+        if (statusFilter === 'disabled' && c.enable) return;
         rows.push({ ib: ib, c: c });
       });
     });
 
+    var filterBar = '<div class="dash-banner-meta cl-filter-bar" style="margin-bottom:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">' +
+      '<button type="button" class="dash-pill num cl-st-pill ' + (statusFilter === 'all' ? 'active' : '') + '" data-cl-st="all">All: <b>' + (activeCnt + (rows.length - activeCnt >= 0 ? 0 : 0)) + '</b></button>' +
+      '<button type="button" class="dash-pill num cl-st-pill ' + (statusFilter === 'online' ? 'active' : '') + '" data-cl-st="online"><span class="dot ok"></span>Online: <b>' + onlineCnt + '</b></button>' +
+      '<button type="button" class="dash-pill num cl-st-pill ' + (statusFilter === 'active' ? 'active' : '') + '" data-cl-st="active">Enabled: <b>' + activeCnt + '</b></button>' +
+      '<button type="button" class="dash-pill num cl-st-pill ' + (statusFilter === 'disabled' ? 'active' : '') + '" data-cl-st="disabled">Disabled</button>' +
+      '<span class="dash-pill num" style="margin-inline-start:auto;">Traffic: <b>' + fmtBytes(totTraffic) + '</b></span>' +
+      '</div>';
+
     if (!rows.length) {
-      view.innerHTML = '<div class="card empty">No clients found. Click "+ New Client" to create one.</div>';
+      view.innerHTML = filterBar + '<div class="card empty">No matching clients found.</div>';
+      view.querySelectorAll('[data-cl-st]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          state.clStatusFilter = btn.getAttribute('data-cl-st');
+          renderClientsTable(false);
+        });
+      });
       return;
     }
 
-    var onlineCnt = 0, activeCnt = 0, totTraffic = 0;
-    rows.forEach(function (item) {
-      if (item.c.online) onlineCnt++;
-      if (item.c.enable) activeCnt++;
-      totTraffic += (item.c.up || 0) + (item.c.down || 0);
+    var totalAll = 0;
+    state.inbounds.forEach(function (ib) {
+      if (!ibFilter || ib.id === ibFilter) totalAll += (ib.clients || []).length;
     });
+    filterBar = filterBar.replace('All: <b>' + activeCnt + '</b>', 'All: <b>' + totalAll + '</b>');
 
-    var html = '<div class="dash-banner-meta" style="margin-bottom:2px">' +
-      '<span class="dash-pill num">Showing: <b>' + rows.length + '</b></span>' +
-      '<span class="dash-pill num"><span class="dot ok"></span>Online: <b>' + onlineCnt + '</b></span>' +
-      '<span class="dash-pill num">Active: <b>' + activeCnt + '</b></span>' +
-      '<span class="dash-pill num">Total Traffic: <b>' + fmtBytes(totTraffic) + '</b></span>' +
-      '</div>' +
-      '<div class="card" style="overflow-x:auto"><table><thead><tr>' +
-      '<th>Status</th><th>Email / Name</th><th>Inbound</th><th>Traffic Usage</th><th>Speed</th><th>Expiry</th><th>Limits / Quota</th><th>Actions</th>' +'</tr></thead><tbody>';
+    var html = filterBar +
+      '<div class="card cl-table-card" style="overflow-x:auto"><table class="clients-compact-table"><thead><tr>' +
+      '<th>Client</th><th>Traffic &amp; Speed</th><th>Expiry &amp; Limits</th><th>Actions</th>' +
+      '</tr></thead><tbody>';
 
     rows.forEach(function (item) {
       var ib = item.ib;
       var c = item.c;
-      var upVal = c.up || 0;
-      var downVal = c.down || 0;
-      var used = upVal + downVal;
+      var used = (c.up || 0) + (c.down || 0);
       var pct = c.total_bytes > 0 ? Math.min(100, Math.round(used * 100 / c.total_bytes)) : 0;
       var barCls = pct >= 100 ? 'full' : pct >= 85 ? 'high' : '';
-      var liveSub = '<div class="sub num" data-cl-ud="' + esc(c.id || c.email || '') + '">&uarr; ' + fmtBytes(c.live_up || 0) + '/s &middot; &darr; ' + fmtBytes(c.live_down || 0) + '/s</div>';
-      var usage = (c.total_bytes > 0
-        ? '<span class="bar ' + barCls + '"><i data-pct="' + pct + '"></i></span><span class="num" data-cl-total="' + esc(c.id || c.email || '') + '">' + fmtBytes(used) + ' / ' + fmtBytes(c.total_bytes) + '</span>'
-        : '<span class="num" data-cl-total="' + esc(c.id || c.email || '') + '">' + fmtBytes(used) + '</span> <span class="tag soft">Unlimited</span>') ;
-      var ex = expiryInfo(c);
-      var limits = [];
-      if (c.limit_ip > 0) limits.push('IP: ' + c.limit_ip);
-      if (c.reset > 0) limits.push('Reset: ' + c.reset + 'd');
-      var gn = groupName(c.quota_group);
-      if (gn) limits.push('Group: ' + gn);
+      var up = Number(c.live_up ?? c.up_speed ?? c.tx_speed ?? c.upload_speed ?? 0) || 0;
+      var down = Number(c.live_down ?? c.down_speed ?? c.rx_speed ?? c.download_speed ?? 0) || 0;
+      var speedHtml = '<span class="cl-mini-speed num" data-cl-ud="' + esc(c.id || c.email || '') + '">&uarr;' + fmtBytes(up) + '/s &darr;' + fmtBytes(down) + '/s</span>';
 
-      html += '<tr>' +
-        '<td data-label="Status"><button class="switch sm ' + (c.enable ? 'on' : '') + '" data-act="toggle-client" data-cid="' + esc(c.id) + '"></button></td>' +
-        '<td data-label="Client"><span class="dot ' + (c.online ? 'ok' : '') + '" title="' + (c.online ? 'Online' : 'Offline') + '"></span><b>' + esc(c.email) + '</b>' + (c.comment ? '<span class="comment-sub">' + esc(c.comment) + '</span>' : '') + '</td>' +
-        '<td data-label="Inbound"><span class="tag soft">' + esc(ib.remark || ib.tag) + ' (' + esc(ib.protocol.toUpperCase()) + ')</span></td>' +
-        '<td data-label="Traffic Usage">' + usage + '</td>' +
-        renderClientSpeedCell(c) +
-        '<td data-label="Expiry"><span class="tag ' + ex.cls + '">' + ex.text + '</span></td>' +
-        '<td data-label="Limits">' + (limits.length ? '<span class="tag soft">' + esc(limits.join(' · ')) + '</span>' : '<span class="tag soft">-</span>') + '</td>' +
-        '<td><div class="row-actions">' +
-        '<button class="icon-btn" data-act="qr" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '">QR</button>' +
-        '<button class="icon-btn" data-act="copy" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '">Link</button>' +
-        (c.sub_url ? (resolveClientSubUrl(c) ? '<button class="icon-btn" data-act="copy-sub" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '">Sub</button>' : '') : '') +
-        '<button class="icon-btn" data-act="edit-client" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '">Edit</button>' +
-        '<button class="icon-btn" data-act="reset" data-cid="' + esc(c.id) + '">Reset</button>' +
-        '<button class="icon-btn danger" data-act="del-client" data-cid="' + esc(c.id) + '">Delete</button>' +
+      var usageHtml = (c.total_bytes > 0
+        ? '<div class="cl-usage-line"><span class="bar ' + barCls + '" style="width:74px;display:inline-block;vertical-align:middle;margin-inline-end:6px;"><i data-pct="' + pct + '"></i></span><span class="num" data-cl-total="' + esc(c.id || c.email || '') + '">' + fmtBytes(used) + ' / ' + fmtBytes(c.total_bytes) + '</span></div>'
+        : '<div class="cl-usage-line"><span class="num" data-cl-total="' + esc(c.id || c.email || '') + '">' + fmtBytes(used) + '</span> <span class="tag soft" style="font-size:10px;padding:1px 5px;">∞</span></div>') + speedHtml;
+
+      var ex = expiryInfo(c);
+      var metaBits = [];
+      if (c.limit_ip > 0) metaBits.push('IP:' + c.limit_ip);
+      if (c.reset > 0) metaBits.push('R:' + c.reset + 'd');
+      var gn = groupName(c.quota_group);
+      if (gn) metaBits.push(gn);
+
+      var expiryHtml = '<div class="cl-exp-line"><span class="tag ' + ex.cls + '">' + ex.text + '</span>' +
+        (metaBits.length ? ' <span class="tag soft" style="font-size:10.5px;">' + esc(metaBits.join(' · ')) + '</span>' : '') +
+        '</div>';
+
+      var subBtn = (c.sub_url && resolveClientSubUrl(c))
+        ? '<button class="icon-btn" data-act="copy-sub" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '" title="Copy Subscription">Sub</button>'
+        : '';
+
+      html += '<tr class="cl-row ' + (c.enable ? '' : 'is-disabled') + '">' +
+        '<td class="cl-col-main">' +
+          '<div class="cl-main-wrap">' +
+            '<button class="switch sm ' + (c.enable ? 'on' : '') + '" data-act="toggle-client" data-cid="' + esc(c.id) + '" title="Enable / Disable"></button>' +
+            '<span class="dot ' + (c.online ? 'ok' : '') + '" title="' + (c.online ? 'Online' : 'Offline') + '"></span>' +
+            '<div class="cl-identity">' +
+              '<div class="cl-title-row"><b class="cl-email">' + esc(c.email) + '</b><span class="tag soft cl-ib-badge">' + esc(ib.remark || ib.tag) + '</span></div>' +
+              (c.comment ? '<div class="cl-comment">' + esc(c.comment) + '</div>' : '') +
+            '</div>' +
+          '</div>' +
+        '</td>' +
+        '<td class="cl-col-usage">' + usageHtml + '</td>' +
+        '<td class="cl-col-expiry">' + expiryHtml + '</td>' +
+        '<td class="cl-col-actions"><div class="row-actions cl-actions">' +
+          '<button class="icon-btn" data-act="qr" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '">QR</button>' +
+          '<button class="icon-btn" data-act="copy" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '">Link</button>' +
+          subBtn +
+          '<button class="icon-btn" data-act="edit-client" data-cid="' + esc(c.id) + '" data-id="' + esc(ib.id) + '">Edit</button>' +
+          '<button class="icon-btn" data-act="reset" data-cid="' + esc(c.id) + '" title="Reset Traffic">Reset</button>' +
+          '<button class="icon-btn danger" data-act="del-client" data-cid="' + esc(c.id) + '" title="Delete">Del</button>' +
         '</div></td></tr>';
     });
 
     html += '</tbody></table></div>';
     view.innerHTML = html;
+    view.querySelectorAll('[data-cl-st]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.clStatusFilter = btn.getAttribute('data-cl-st');
+        renderClientsTable(false);
+      });
+    });
     applyBars();
     if (keepScroll) window.scrollTo(0, y);
   }
