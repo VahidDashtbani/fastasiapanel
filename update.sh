@@ -5,7 +5,7 @@ REPO_OWNER_SLASH="VahidDashtbani/fastasiapanel"
 REPO_URL="https://github.com/${REPO_OWNER_SLASH}.git"
 API_COMMIT_URL="https://api.github.com/repos/${REPO_OWNER_SLASH}/commits/main"
 API_LATEST_REL="https://api.github.com/repos/${REPO_OWNER_SLASH}/releases/latest"
-API_TAG_V116="https://api.github.com/repos/${REPO_OWNER_SLASH}/releases/tags/v1.1.6"
+API_RELEASES_LIST="https://api.github.com/repos/${REPO_OWNER_SLASH}/releases?per_page=10"
 
 APP_NAME="fastasiapanel"
 CLI_NAME="fastasian"
@@ -124,32 +124,51 @@ esac
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "${WORK_DIR}"; _on_exit' EXIT
 
-# ۵. دریافت اطلاعات آخرین کامیت و ریلیز از GitHub
+# ۵. دریافت اطلاعات آخرین کامیت و لیست ریلیزهای معتبر از GitHub (به ترتیب جدید به قدیم)
 REL_JSON="$(curl -fsSL --connect-timeout 15 --max-time 30 -H "Accept: application/vnd.github+json" "${API_LATEST_REL}" 2>/dev/null || true)"
-if [[ -z "${REL_JSON}" ]]; then
-  REL_JSON="$(curl -fsSL --connect-timeout 15 --max-time 30 -H "Accept: application/vnd.github+json" "${API_TAG_V116}" 2>/dev/null || true)"
-fi
+RELS_LIST_JSON="$(curl -fsSL --connect-timeout 15 --max-time 30 -H "Accept: application/vnd.github+json" "${API_RELEASES_LIST}" 2>/dev/null || true)"
 REL_TAG="$(printf '%s' "${REL_JSON}" | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1 || true)"
 REMOTE_SHA="$(curl -fsSL --connect-timeout 15 --max-time 30 -H "Accept: application/vnd.github+json" "${API_COMMIT_URL}" 2>/dev/null \
   | sed -n 's/.*"sha"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' | head -n1 || true)"
 
 ASSET_URLS=()
+add_asset_url() {
+  local candidate="$1"
+  [[ -z "${candidate}" ]] && return 0
+  local existing
+  for existing in "${ASSET_URLS[@]:-}"; do
+    [[ "${existing}" == "${candidate}" ]] && return 0
+  done
+  ASSET_URLS+=("${candidate}")
+}
+
 if [[ -n "${REL_JSON}" ]]; then
   while IFS= read -r u; do
-    [[ -n "$u" ]] && ASSET_URLS+=("$u")
+    add_asset_url "$u"
   done < <(printf '%s' "${REL_JSON}" \
     | grep -oE 'https://github\.com/[^"]+/releases/download/[^"]+' \
-    | grep -i "linux-${ARCH}\.tar\.gz" \
-    | sort -u || true)
+    | grep -i "linux-${ARCH}\.tar\.gz$" || true)
 fi
 
 if [[ -n "${REL_TAG}" ]]; then
-  ASSET_URLS+=("https://github.com/${REPO_OWNER_SLASH}/releases/download/${REL_TAG}/${APP_NAME}-linux-${ARCH}.tar.gz")
+  add_asset_url "https://github.com/${REPO_OWNER_SLASH}/releases/download/${REL_TAG}/${APP_NAME}-linux-${ARCH}.tar.gz"
 fi
-ASSET_URLS+=(
-  "https://github.com/${REPO_OWNER_SLASH}/releases/download/v1.1.6/${APP_NAME}-linux-${ARCH}.tar.gz"
-  "https://github.com/${REPO_OWNER_SLASH}/releases/latest/download/${APP_NAME}-linux-${ARCH}.tar.gz"
-)
+
+if [[ -n "${RELS_LIST_JSON}" ]]; then
+  while IFS= read -r u; do
+    add_asset_url "$u"
+  done < <(printf '%s' "${RELS_LIST_JSON}" \
+    | grep -oE 'https://github\.com/[^"]+/releases/download/[^"]+' \
+    | grep -i "linux-${ARCH}\.tar\.gz$" || true)
+
+  while IFS= read -r t; do
+    [[ -n "$t" ]] && add_asset_url "https://github.com/${REPO_OWNER_SLASH}/releases/download/${t}/${APP_NAME}-linux-${ARCH}.tar.gz"
+  done < <(printf '%s' "${RELS_LIST_JSON}" \
+    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' || true)
+fi
+
+add_asset_url "https://github.com/${REPO_OWNER_SLASH}/releases/latest/download/${APP_NAME}-linux-${ARCH}.tar.gz"
+INSTALLED_REL_TAG="${REL_TAG}" 
 
 # ۶. دانلود امن آرشیو و بررسی sha256 در صورت وجود
 verify_sha256_if_present() {
@@ -204,6 +223,8 @@ for url in "${ASSET_URLS[@]}"; do
   if [[ -n "${found_bin}" && -s "${found_bin}" ]]; then
     cp -f "${found_bin}" "${WORK_DIR}/${APP_NAME}.new"
     chmod 755 "${WORK_DIR}/${APP_NAME}.new"
+    matched_tag="$(printf '%s' "${url}" | sed -n 's#.*/releases/download/\([^/]*\)/.*#\1#p')"
+    [[ -n "${matched_tag}" ]] && INSTALLED_REL_TAG="${matched_tag}"
     NEW_BIN_READY=1
     break
   fi
@@ -272,7 +293,7 @@ fi
 
 cat <<STATEEOF > "${STATE_FILE}"
 INSTALLED_COMMIT="${REMOTE_SHA}"
-INSTALLED_TAG="${REL_TAG:-v1.1.6}"
+INSTALLED_TAG="${INSTALLED_REL_TAG:-source-main}"
 UPDATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 STATEEOF
 
@@ -289,4 +310,4 @@ if ! systemctl is-active --quiet "${SERVICE_NAME}"; then
   exit 1
 fi
 
-log_ok "FastAsiaPanel updated successfully (${REL_TAG:-v1.1.6}, commit ${REMOTE_SHA:0:7})."
+log_ok "FastAsiaPanel updated successfully (${INSTALLED_REL_TAG:-source-main}, commit ${REMOTE_SHA:0:7})."
