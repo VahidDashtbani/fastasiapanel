@@ -2615,7 +2615,8 @@ function renderRouting() {
     if (e.key === 'Escape') closeModal();
   });
 
-  go('dashboard');
+  window.addEventListener('popstate', function () { go(pageFromLocation()); });
+  go(pageFromLocation());
 })();
 
   function renderOutboundsSection(targetEl) {
