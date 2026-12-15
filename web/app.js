@@ -176,8 +176,7 @@
     stopTimer();
     state.page = page;
     syncUrlForPage(page);
-    titleEl.textContent = page === 'dashboard' ? 'System Overview' : (titles[page] || page);
-    var cr = document.getElementById('crumbPage'); if (cr) cr.textContent = titles[page] || page;
+    titleEl.textContent = titles[page] || page;
     topActions.innerHTML = '';
     document.querySelectorAll('#nav button').forEach(function (b) {
       b.classList.toggle('on', b.dataset.page === page);
@@ -218,9 +217,9 @@
 
   function renderTrafficChartSvg() {
     if (!trafficHistory.length) {
-      return '<div class="muted" style="padding:48px 0;text-align:center">Collecting live traffic samples...</div>';
+      return '<div class="muted" style="padding:24px 0;text-align:center">Collecting live traffic samples...</div>';
     }
-    var w = 820, h = 210, padL = 12, padR = 12, padT = 18, padB = 26;
+    var w = 640, h = 150, padL = 8, padR = 8, padT = 12, padB = 22;
     var plotW = w - padL - padR;
     var plotH = h - padT - padB;
     var maxVal = 1;
@@ -231,103 +230,42 @@
     var n = trafficHistory.length;
     var stepX = n > 1 ? plotW / (n - 1) : 0;
 
-    function buildCoords(key) {
+    function ptsFor(key) {
       return trafficHistory.map(function (pt, idx) {
         var x = padL + idx * stepX;
         var y = padT + plotH - (pt[key] / maxVal) * plotH;
-        return { x: x, y: y };
+        return x.toFixed(1) + ',' + y.toFixed(1);
       });
     }
 
-    function smoothPath(pts) {
-      if (!pts.length) return '';
-      if (pts.length === 1) return 'M ' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
-      var d = 'M ' + pts[0].x.toFixed(1) + ',' + pts[0].y.toFixed(1);
-      for (var i = 0; i < pts.length - 1; i++) {
-        var p0 = pts[i], p1 = pts[i + 1];
-        var cx = ((p0.x + p1.x) / 2).toFixed(1);
-        d += ' C ' + cx + ',' + p0.y.toFixed(1) + ' ' + cx + ',' + p1.y.toFixed(1) + ' ' + p1.x.toFixed(1) + ',' + p1.y.toFixed(1);
-      }
-      return d;
-    }
-
-    var downPts = buildCoords('down');
-    var upPts = buildCoords('up');
-    var downLine = smoothPath(downPts);
-    var upLine = smoothPath(upPts);
-    var lastX = (padL + (n - 1) * stepX).toFixed(1);
-    var baseY = (padT + plotH).toFixed(1);
-    var downArea = downLine + ' L ' + lastX + ',' + baseY + ' L ' + padL + ',' + baseY + ' Z';
-    var upArea = upLine + ' L ' + lastX + ',' + baseY + ' L ' + padL + ',' + baseY + ' Z';
-
+    var upLine = ptsFor('up').join(' ');
+    var downLine = ptsFor('down').join(' ');
+    var downArea = downLine + ' ' + (padL + (n - 1) * stepX).toFixed(1) + ',' + (padT + plotH) + ' ' + padL + ',' + (padT + plotH);
+    var upArea = upLine + ' ' + (padL + (n - 1) * stepX).toFixed(1) + ',' + (padT + plotH) + ' ' + padL + ',' + (padT + plotH);
     var firstLabel = trafficHistory[0].t;
-    var midLabel = trafficHistory[Math.floor(n / 2)].t;
     var lastLabel = trafficHistory[n - 1].t;
-
-    var gridLines = '';
-    for (var g = 1; g <= 3; g++) {
-      var gy = (padT + (plotH * g) / 4).toFixed(1);
-      gridLines += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (w - padR) + '" y2="' + gy + '" class="traffic-grid"/>';
-    }
-
-    var lastDown = downPts[downPts.length - 1];
-    var lastUp = upPts[upPts.length - 1];
 
     return '<svg viewBox="0 0 ' + w + ' ' + h + '" class="traffic-svg" preserveAspectRatio="none">' +
       '<defs>' +
-      '<linearGradient id="fapDownGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#00E676" stop-opacity="0.38"/><stop offset="100%" stop-color="#00E676" stop-opacity="0.0"/></linearGradient>' +
-      '<linearGradient id="fapUpGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#2DD4BF" stop-opacity="0.25"/><stop offset="100%" stop-color="#2DD4BF" stop-opacity="0.0"/></linearGradient>' +
+      '<linearGradient id="fapDownGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#22c55e" stop-opacity="0.32"/><stop offset="100%" stop-color="#22c55e" stop-opacity="0.01"/></linearGradient>' +
+      '<linearGradient id="fapUpGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#38bdf8" stop-opacity="0.26"/><stop offset="100%" stop-color="#38bdf8" stop-opacity="0.01"/></linearGradient>' +
       '</defs>' +
-      gridLines +
-      '<path d="' + downArea + '" fill="url(#fapDownGrad)"/>' +
-      '<path d="' + upArea + '" fill="url(#fapUpGrad)"/>' +
-      '<path d="' + downLine + '" fill="none" stroke="#00E676" stroke-width="2.5" stroke-linecap="round"/>' +
-      '<path d="' + upLine + '" fill="none" stroke="#2DD4BF" stroke-width="2" stroke-linecap="round"/>' +
-      '<circle cx="' + lastDown.x.toFixed(1) + '" cy="' + lastDown.y.toFixed(1) + '" r="4" fill="#00E676"/>' +
-      '<circle cx="' + lastUp.x.toFixed(1) + '" cy="' + lastUp.y.toFixed(1) + '" r="3.5" fill="#2DD4BF"/>' +
-      '<text x="' + padL + '" y="' + (h - 6) + '" class="traffic-axis">' + esc(firstLabel) + '</text>' +
-      '<text x="' + (w / 2).toFixed(0) + '" y="' + (h - 6) + '" text-anchor="middle" class="traffic-axis">' + esc(midLabel) + ' · Peak: ' + esc(fmtBytes(maxVal)) + '/s</text>' +
-      '<text x="' + (w - padR) + '" y="' + (h - 6) + '" text-anchor="end" class="traffic-axis">' + esc(lastLabel) + '</text>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH * 0.5).toFixed(1) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH * 0.5).toFixed(1) + '" class="traffic-grid"/>' +
+      '<line x1="' + padL + '" y1="' + (padT + plotH).toFixed(1) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH).toFixed(1) + '" class="traffic-grid"/>' +
+      '<polygon points="' + downArea + '" fill="url(#fapDownGrad)"/>' +
+      '<polygon points="' + upArea + '" fill="url(#fapUpGrad)"/>' +
+      '<polyline fill="none" stroke="#22c55e" stroke-width="2.2" points="' + downLine + '"/>' +
+      '<polyline fill="none" stroke="#38bdf8" stroke-width="2" points="' + upLine + '"/>' +
+      '<text x="' + padL + '" y="' + (h - 5) + '" class="traffic-axis">' + esc(firstLabel) + '</text>' +
+      '<text x="' + (w / 2).toFixed(0) + '" y="' + (h - 5) + '" text-anchor="middle" class="traffic-axis">Peak: ' + esc(fmtBytes(maxVal)) + '/s</text>' +
+      '<text x="' + (w - padR) + '" y="' + (h - 5) + '" text-anchor="end" class="traffic-axis">' + esc(lastLabel) + '</text>' +
       '</svg>';
   }
 
-  function svgGaugeCard(title, pct, mainHtml, subText, gradId) {
-    var p = Math.max(0, Math.min(100, Math.round(pct || 0)));
-    var c1 = p >= 85 ? '#EF4444' : p >= 65 ? '#F59E0B' : '#00E676';
-    var c2 = p >= 85 ? '#DC2626' : p >= 65 ? '#D97706' : '#10B981';
-    return '<div class="vision-card gauge-card">' +
-      '<div class="svg-ring-wrap">' +
-        '<svg viewBox="0 0 36 36">' +
-          '<defs><linearGradient id="' + gradId + '" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="' + c1 + '"/><stop offset="100%" stop-color="' + c2 + '"/></linearGradient></defs>' +
-          '<path class="svg-ring-bg" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"/>' +
-          '<path class="svg-ring-fg" stroke="url(#' + gradId + ')" stroke-dasharray="' + p + ', 100" d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"/>' +
-        '</svg>' +
-        '<span class="svg-ring-txt num">' + p + '%</span>' +
-      '</div>' +
-      '<div class="gauge-info">' +
-        '<small>' + esc(title) + '</small>' +
-        '<b class="num">' + mainHtml + '</b>' +
-        '<span class="num">' + subText + '</span>' +
-      '</div>' +
-    '</div>';
-  }
-
   function renderDashboard() {
-    var crumbEl = document.getElementById('crumbPage');
-    if (crumbEl) crumbEl.textContent = 'Dashboard';
-    titleEl.textContent = 'System Overview';
-
-    var st = state.lastStatus || {};
     topActions.innerHTML = '<div class="top-tools">' +
-      '<div class="db-status-pill num" id="dashDbBadge"><span class="dot ' + (st.xray_running !== false ? 'ok' : '') + '"></span>DB: ' + esc(st.db_type || 'sqlite') + ' v' + esc(st.version || '1.1.23') + '</div>' +
-      '<button type="button" class="btn sec" id="dashRefreshBtn">' +
-        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>' +
-        'Refresh Now' +
-      '</button>' +
-      '<button type="button" class="btn" id="dashRestartXrayBtn">' +
-        '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>' +
-        'Restart Xray' +
-      '</button>' +
+      '<button type="button" class="btn sec sm" id="dashRefreshBtn">Refresh Now</button>' +
+      '<button type="button" class="btn sm" id="dashRestartXrayBtn">Restart Xray</button>' +
       '</div>';
 
     var rBtn = document.getElementById('dashRestartXrayBtn');
@@ -343,150 +281,102 @@
       };
     }
 
+    function bindGlassTilt() {
+      view.querySelectorAll('.glass-3d').forEach(function (card) {
+        if (card.dataset.tiltBound) return;
+        card.dataset.tiltBound = '1';
+        card.addEventListener('mousemove', function (e) {
+          var rect = card.getBoundingClientRect();
+          var x = (e.clientX - rect.left) / rect.width;
+          var y = (e.clientY - rect.top) / rect.height;
+          var rx = (0.5 - y) * 6;
+          var ry = (x - 0.5) * 6;
+          card.style.setProperty('--mx', (x * 100).toFixed(1) + '%');
+          card.style.setProperty('--my', (y * 100).toFixed(1) + '%');
+          card.style.transform = 'perspective(900px) rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg) translateY(-2px)';
+        });
+        card.addEventListener('mouseleave', function () {
+          card.style.transform = '';
+        });
+      });
+    }
+
     function paint(s, recordSample) {
       var sys = s.sys || {};
       var memPct = sys.mem_total ? (sys.mem_used * 100 / sys.mem_total) : 0;
       var diskPct = sys.disk_total ? (sys.disk_used * 100 / sys.disk_total) : 0;
       var upBps = sys.net_up_speed || 0;
       var downBps = sys.net_down_speed || 0;
-
+      var netSpd = '↑ ' + fmtBytes(upBps) + '/s · ↓ ' + fmtBytes(downBps) + '/s';
+      var netTot = 'Total: ↑ ' + fmtBytes(sys.net_up || 0) + ' · ↓ ' + fmtBytes(sys.net_down || 0);
       if (recordSample) {
         pushTrafficSample(upBps, downBps);
       }
 
-      var dbBadge = document.getElementById('dashDbBadge');
-      if (dbBadge) {
-        dbBadge.innerHTML = '<span class="dot ' + (s.xray_running ? 'ok' : '') + '"></span>DB: ' + esc(s.db_type || 'sqlite') + ' v' + esc(s.version || '1.1.23');
-      }
-
-      var navClBadge = document.getElementById('navClientBadge');
-      if (navClBadge) {
-        navClBadge.hidden = false;
-        navClBadge.textContent = String(s.clients || 0);
-      }
-
-      var peakVal = 0;
-      trafficHistory.forEach(function (pt) {
-        if (pt.up > peakVal) peakVal = pt.up;
-        if (pt.down > peakVal) peakVal = pt.down;
-      });
-
-      var totalSpeed = upBps + downBps;
-      var utilPct = Math.min(100, Math.max(6, Math.round((totalSpeed / (1024 * 1024)) * 20)));
+      var coreBadge = s.xray_running
+        ? '<span class="tag ok">Live · Running</span>'
+        : '<span class="tag danger">Stopped</span>';
 
       view.innerHTML =
-        /* ROW 1: 4 COMPACT VISION KPI CARDS */
-        '<section class="vision-kpi-grid">' +
-          '<div class="vision-card vision-kpi">' +
+        '<div class="dash-banner glass-3d glass-hero">' +
+          '<div class="glass-sheen"></div>' +
+          '<div class="dash-banner-left">' +
             '<div>' +
-              '<p class="vision-kpi-lbl">Xray Core Status</p>' +
-              '<div class="vision-kpi-val"><b>' + (s.xray_running ? 'Running' : 'Stopped') + '</b>' + (s.xray_running ? '<span class="delta">+100%</span>' : '') + '</div>' +
-              '<p class="vision-kpi-sub num">' + esc(s.xray_version || 'Xray Core') + '</p>' +
-            '</div>' +
-            '<div class="vision-kpi-ico solid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg></div>' +
-          '</div>' +
-
-          '<div class="vision-card vision-kpi">' +
-            '<div>' +
-              '<p class="vision-kpi-lbl">Active Clients</p>' +
-              '<div class="vision-kpi-val"><b class="num">' + (s.online || 0) + ' <span style="color:var(--muted);font-size:13px;font-weight:500">/ ' + (s.clients || 0) + '</span></b><span class="delta">Online</span></div>' +
-              '<p class="vision-kpi-sub">Inbounds: ' + (s.inbounds || 0) + ' · Outbounds: ' + (s.outbounds || 0) + '</p>' +
-            '</div>' +
-            '<div class="vision-kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/></svg></div>' +
-          '</div>' +
-
-          '<div class="vision-card vision-kpi">' +
-            '<div>' +
-              '<p class="vision-kpi-lbl">Total Client Traffic</p>' +
-              '<div class="vision-kpi-val"><b class="num">' + fmtBytes((s.up || 0) + (s.down || 0)) + '</b></div>' +
-              '<p class="vision-kpi-sub num"><span style="color:#34D399">↑ ' + fmtBytes(s.up || 0) + '</span> · <span style="color:#5EEAD4">↓ ' + fmtBytes(s.down || 0) + '</span></p>' +
-            '</div>' +
-            '<div class="vision-kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"/></svg></div>' +
-          '</div>' +
-
-          '<div class="vision-card vision-kpi">' +
-            '<div>' +
-              '<p class="vision-kpi-lbl">System Uptime</p>' +
-              '<div class="vision-kpi-val"><b class="num">' + fmtUptime(s.uptime || 0) + '</b></div>' +
-              '<p class="vision-kpi-sub num">Routing Rules: ' + (s.routing_rules || 0) + ' active</p>' +
-            '</div>' +
-            '<div class="vision-kpi-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></div>' +
-          '</div>' +
-        '</section>' +
-
-        /* ROW 2: COMMAND CENTER HERO (7 cols) + SERVER NETWORK I/O (5 cols) */
-        '<section class="vision-mid-grid">' +
-          '<div class="vision-hero">' +
-            '<div>' +
-              '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">' +
-                '<span class="vision-hero-kicker">Core Engine Control</span>' +
-                (s.xray_running
-                  ? '<span class="tag ok"><span class="dot ok"></span>Live · Running</span>'
-                  : '<span class="tag danger"><span class="dot"></span>Stopped</span>') +
+              '<div class="dash-hero-title">' +
+                '<span class="dot ' + (s.xray_running ? 'ok' : '') + '"></span>' +
+                '<strong>Xray Core Command Center</strong>' +
+                coreBadge +
               '</div>' +
-              '<h2>Xray Core Command Center</h2>' +
-              '<div class="vision-core-pill num">Core: ' + esc(s.xray_version || '-') + ' · <span style="color:#34D399">' + esc((sys.os || 'linux') + '/' + (sys.arch || 'amd64')) + '</span></div>' +
-              (s.xray_error ? '<div style="color:#f87171;font-size:12px;margin-top:8px;word-break:break-word">' + esc(String(s.xray_error).slice(0, 260)) + '</div>' : '') +
-            '</div>' +
-            '<div class="vision-hero-foot">' +
-              '<button type="button" class="btn" data-go="inbounds">+ New Inbound</button>' +
-              '<button type="button" class="btn sec" data-go="clients">Clients (' + (s.clients || 0) + ')</button>' +
-              '<button type="button" class="btn sec" data-go="outbounds">Outbounds (' + (s.outbounds || 0) + ')</button>' +
-              '<button type="button" class="btn sec" data-go="logs">Live Logs</button>' +
-            '</div>' +
-          '</div>' +
-
-          '<div class="vision-card vision-net-card">' +
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
-              '<div>' +
-                '<h3 style="margin:0;font-size:15.5px;font-weight:700;color:var(--text-strong)">Server Network I/O</h3>' +
-                '<div class="muted" style="font-size:12px">Interface throughput &amp; cumulative transfer</div>' +
-              '</div>' +
-              '<span class="tag num">NIC</span>' +
-            '</div>' +
-            '<div class="vision-net-grid">' +
-              '<div class="vision-net-box">' +
-                '<div class="lbl"><span style="color:#00E676;font-weight:800">↑</span> Upload Speed</div>' +
-                '<div class="spd num">' + esc(fmtBytes(upBps)) + '<span style="font-size:11.5px;font-weight:400;color:var(--muted)">/s</span></div>' +
-                '<div class="tot num">Total: ' + esc(fmtBytes(sys.net_up || 0)) + '</div>' +
-              '</div>' +
-              '<div class="vision-net-box">' +
-                '<div class="lbl"><span style="color:#5EEAD4;font-weight:800">↓</span> Download Speed</div>' +
-                '<div class="spd num">' + esc(fmtBytes(downBps)) + '<span style="font-size:11.5px;font-weight:400;color:var(--muted)">/s</span></div>' +
-                '<div class="tot num" style="color:#5EEAD4">Total: ' + esc(fmtBytes(sys.net_down || 0)) + '</div>' +
+              '<div class="dash-banner-meta" style="margin-top:10px">' +
+                '<span class="dash-pill glass-pill num">Core: ' + esc(s.xray_version || '-') + '</span>' +
+                '<span class="dash-pill glass-pill num">Online: ' + (s.online || 0) + ' / ' + s.clients + '</span>' +
+                '<span class="dash-pill glass-pill num">CPU: ' + ((sys.cpu || 0).toFixed(1)) + '%</span>' +
+                '<span class="dash-pill glass-pill num">RAM: ' + memPct.toFixed(1) + '%</span>' +
+                '<span class="dash-pill glass-pill num">Uptime: ' + fmtUptime(s.uptime) + '</span>' +
               '</div>' +
             '</div>' +
-            '<div>' +
-              '<div style="display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-bottom:6px">' +
-                '<span>Bandwidth Utilization</span>' +
-                '<span class="num" style="color:#34D399">' + (s.xray_running ? 'Healthy · Active Stream' : 'Idle') + '</span>' +
-              '</div>' +
-              '<div class="vision-progress-track"><div class="vision-progress-fill" style="width:' + utilPct + '%"></div></div>' +
-            '</div>' +
           '</div>' +
-        '</section>' +
+          '<div class="dash-quick">' +
+            '<button type="button" class="btn sm" data-go="inbounds">+ New Inbound</button>' +
+            '<button type="button" class="btn sec sm" data-go="clients">Clients (' + s.clients + ')</button>' +
+            '<button type="button" class="btn sec sm" data-go="outbounds">Outbounds (' + (s.outbounds || 0) + ')</button>' +
+            '<button type="button" class="btn sec sm" data-go="logs">Live Logs</button>' +
+          '</div>' +
+        '</div>' +
 
-        /* ROW 3: HARDWARE TELEMETRY GAUGES */
-        '<section class="gauges">' +
-          svgGaugeCard('CPU Usage', sys.cpu || 0, ((sys.cpu || 0).toFixed(1)) + '%', (sys.cpu_cores || 1) + ' Cores · Load: ' + esc(sys.loads || '-'), 'gradCpu') +
-          svgGaugeCard('RAM Usage', memPct, fmtBytes(sys.mem_used || 0) + ' <span style="font-size:12px;font-weight:400;color:var(--muted)">/ ' + fmtBytes(sys.mem_total || 0) + '</span>', 'Panel RSS: ' + fmtBytes(s.panel_mem || 0), 'gradRam') +
-          svgGaugeCard('Disk Usage', diskPct, fmtBytes(sys.disk_used || 0) + ' <span style="font-size:12px;font-weight:400;color:var(--muted)">/ ' + fmtBytes(sys.disk_total || 0) + '</span>', esc((sys.os || '') + ' / ' + (sys.arch || '')), 'gradDisk') +
-        '</section>' +
+        '<div class="gauges dash-gauges-3d">' +
+          gaugeCard('CPU Usage', sys.cpu || 0, (sys.cpu || 0).toFixed(1) + '%', (sys.cpu_cores || 1) + ' Cores · Load: ' + esc(sys.loads || '-')) +
+          gaugeCard('RAM Usage', memPct, fmtBytes(sys.mem_used || 0) + ' / ' + fmtBytes(sys.mem_total || 0), 'Panel RSS: ' + fmtBytes(s.panel_mem)) +
+          gaugeCard('Disk Usage', diskPct, fmtBytes(sys.disk_used || 0) + ' / ' + fmtBytes(sys.disk_total || 0), esc((sys.os || '') + ' / ' + (sys.arch || ''))) +
+          statCard('Server Network', '<span class="num" style="font-size:15px">' + netSpd + '</span>', '<span class="num">' + netTot + '</span>') +
+        '</div>' +
 
-        /* ROW 4: LIVE BANDWIDTH THROUGHPUT CHART */
-        '<section class="vision-card traffic-chart-card">' +
+        '<div class="cards dash-stats-3d">' +
+          statCard('Xray Core Status', '<span class="dot ' + (s.xray_running ? 'ok' : '') + '"></span>' + (s.xray_running ? 'Running' : 'Stopped'), esc(s.xray_version || '') + (s.xray_error ? '<br><span style="color:#f87171;font-size:12px;word-break:break-word">' + esc(String(s.xray_error).slice(0, 300)) + '</span>' : '')) +
+          statCard('Inbounds / Outbounds', '<span class="num">' + s.inbounds + ' / ' + (s.outbounds || 0) + '</span>', 'Routing Rules: <span class="num">' + (s.routing_rules || 0) + '</span>') +
+          statCard('Clients (Online / Active)', '<span class="num">' + (s.online || 0) + ' / ' + s.active + '</span>', 'Total Clients: <span class="num">' + s.clients + '</span>') +
+          statCard('Total Client Traffic', '<span class="num">' + fmtBytes(s.up + s.down) + '</span>', '↑ ' + fmtBytes(s.up) + ' · ↓ ' + fmtBytes(s.down)) +
+          statCard('Panel Uptime', fmtUptime(s.uptime), 'DB: ' + esc(s.db_type) + ' · v' + esc(s.version)) +
+        '</div>' +
+
+        '<div class="card traffic-chart-card glass-3d">' +
+          '<div class="glass-sheen"></div>' +
           '<div class="traffic-head">' +
-            '<div>' +
-              '<h3 style="margin:0;font-size:15.5px;font-weight:700;color:var(--text-strong)">Live Bandwidth Throughput</h3>' +
-              '<div class="muted" style="font-size:12px;margin-top:2px">Real-time telemetry · <span class="num" style="color:#34D399">Peak: ' + esc(fmtBytes(peakVal)) + '/s</span> · 3s interval</div>' +
-            '</div>' +
+            '<div><strong>Live Bandwidth Throughput</strong><div class="muted" style="font-size:12px">Samples: ' + trafficHistory.length + ' · 3s interval</div></div>' +
             '<div class="traffic-legend num">' +
               '<span><i class="lg-dot down"></i>Download: ' + esc(fmtBytes(downBps)) + '/s</span>' +
               '<span><i class="lg-dot up"></i>Upload: ' + esc(fmtBytes(upBps)) + '/s</span>' +
             '</div>' +
           '</div>' +
           renderTrafficChartSvg() +
-        '</section>';
+        '</div>';
+
+      view.querySelectorAll('.dash-gauges-3d .card, .dash-stats-3d .card').forEach(function (c) {
+        c.classList.add('glass-3d');
+        var sheen = document.createElement('div');
+        sheen.className = 'glass-sheen';
+        c.prepend(sheen);
+      });
 
       view.querySelectorAll('[data-go]').forEach(function (btn) {
         btn.addEventListener('click', function () {
@@ -495,6 +385,7 @@
       });
 
       applyBars();
+      bindGlassTilt();
     }
 
     function load() {
