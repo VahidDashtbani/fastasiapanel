@@ -2325,6 +2325,11 @@ function renderRouting() {
         '<label class="span2"><input name="telegram_bot_enabled" type="checkbox"' + (cfg.telegram_bot_enabled === 'true' ? ' checked' : '') + '> Enable Telegram Management Bot</label>' +
         '<label>Bot Token (from @BotFather)<input class="ltr" type="password" autocomplete="off" name="telegram_bot_token" placeholder="1234567890:AAH..." value="' + esc(cfg.telegram_bot_token || '') + '"></label>' +
         '<label>Allowed Admin Chat ID(s)<input class="ltr" name="telegram_chat_id" placeholder="e.g. 123456789" value="' + esc(cfg.telegram_chat_id || '') + '"></label>' +
+        '<div class="span2" style="display:flex;gap:16px;flex-wrap:wrap;padding:6px 0">' +
+          '<label><input name="telegram_notify_quota" type="checkbox"' + (cfg.telegram_notify_quota !== 'false' ? ' checked' : '') + '> Alert on Quota Low (90%) / Depleted</label>' +
+          '<label><input name="telegram_notify_expiry" type="checkbox"' + (cfg.telegram_notify_expiry !== 'false' ? ' checked' : '') + '> Alert on Expiry (&lt;24h / Expired)</label>' +
+          '<label><input name="telegram_daily_backup" type="checkbox"' + (cfg.telegram_daily_backup === 'true' ? ' checked' : '') + '> Daily JSON Database Backup</label>' +
+        '</div>' +
         '<div class="span2" style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="btn" type="submit">Save Telegram Settings</button>' +
           '<button class="btn sec" type="button" id="tgTestBtn">Test &amp; Send Hello</button>' +
@@ -2370,7 +2375,10 @@ function renderRouting() {
         api('POST', 'settings', {
           telegram_bot_enabled: enabledVal ? 'true' : 'false',
           telegram_bot_token: tokenVal,
-          telegram_chat_id: chatVal
+          telegram_chat_id: chatVal,
+          telegram_notify_quota: f.telegram_notify_quota.checked ? 'true' : 'false',
+          telegram_notify_expiry: f.telegram_notify_expiry.checked ? 'true' : 'false',
+          telegram_daily_backup: f.telegram_daily_backup.checked ? 'true' : 'false'
         }).then(function () { toast(enabledVal ? 'Telegram Bot saved & enabled!' : 'Telegram Bot settings saved (currently disabled)'); }).catch(fail);
       });
 

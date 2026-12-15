@@ -51,6 +51,7 @@ func (a *App) startTelegramBot() {
 		client: &http.Client{Timeout: 35 * time.Second},
 	}
 	go w.loop()
+	go w.notifierLoop()
 }
 
 func (a *App) telegramConfig() (enabled bool, token string, allowedChats map[int64]bool) {
@@ -690,4 +691,206 @@ func tgFmtBytes(b int64) string {
 		idx++
 	}
 	return fmt.Sprintf("%.2f %s", val, units[idx])
+}
+
+type tgAlertTracker struct {
+	mu           sync.Mutex
+	quotaWarned  map[string]int64 // clientID -> lastResetAt
+	quotaExhaust map[string]int64 // clientID -> lastResetAt
+	expSoon      map[string]int64 // clientID -> expiryAt
+	expDone      map[string]int64 // clientID -> expiryAt
+	lastBackupAt time.Time
+}
+
+var tgAlerts = &tgAlertTracker{
+	quotaWarned:  make(map[string]int64),
+	quotaExhaust: make(map[string]int64),
+	expSoon:      make(map[string]int64),
+	expDone:      make(map[string]int64),
+}
+
+func (w *tgBotWorker) notifierLoop() {
+	time.Sleep(15 * time.Second)
+	ticker := time.NewTicker(2 * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		w.runScheduledChecks()
+		<-ticker.C
+	}
+}
+
+func (w *tgBotWorker) runScheduledChecks() {
+	enabled, token, allowed := w.app.telegramConfig()
+	if !enabled || token == "" || len(allowed) == 0 {
+		return
+	}
+
+	s := w.app.st.Snapshot()
+	notifyQuota := !strings.EqualFold(strings.TrimSpace(s.Settings["telegram_notify_quota"]), "false")
+	notifyExpiry := !strings.EqualFold(strings.TrimSpace(s.Settings["telegram_notify_expiry"]), "false")
+	dailyBackup := strings.EqualFold(strings.TrimSpace(s.Settings["telegram_daily_backup"]), "true")
+
+	now := time.Now()
+	nowMs := now.UnixMilli()
+	soonMs := now.Add(24 * time.Hour).UnixMilli()
+
+	// 1. Daily Database Backup (every 24h)
+	if dailyBackup {
+		tgAlerts.mu.Lock()
+		due := tgAlerts.lastBackupAt.IsZero() || now.Sub(tgAlerts.lastBackupAt) >= 24*time.Hour
+		if due {
+			tgAlerts.lastBackupAt = now
+		}
+		tgAlerts.mu.Unlock()
+
+		if due {
+			for chatID := range allowed {
+				_ = w.sendBackupDoc(token, chatID)
+			}
+		}
+	}
+
+	// 2. Client Quota & Expiry Alerts
+	if !notifyQuota && !notifyExpiry {
+		return
+	}
+
+	for _, c := range s.Clients {
+		if !c.Enable {
+			continue
+		}
+
+		// Quota checks (90% warning & 100% depleted)
+		if notifyQuota && c.TotalBytes > 0 {
+			used := c.Up + c.Down
+			if used >= c.TotalBytes {
+				tgAlerts.mu.Lock()
+				already := tgAlerts.quotaExhaust[c.ID] == c.LastResetAt && tgAlerts.quotaExhaust[c.ID] != -1
+				if !already {
+					if c.LastResetAt == 0 {
+						tgAlerts.quotaExhaust[c.ID] = 1
+					} else {
+						tgAlerts.quotaExhaust[c.ID] = c.LastResetAt
+					}
+				}
+				tgAlerts.mu.Unlock()
+
+				if !already {
+					msg := fmt.Sprintf(
+						"🚨 <b>Client Quota Exhausted (100%%)</b>\n\n"+
+							"• <b>Client:</b> <code>%s</code>\n"+
+							"• <b>Used:</b> %s / %s",
+						c.Email, tgFmtBytes(used), tgFmtBytes(c.TotalBytes),
+					)
+					kb := map[string]any{
+						"inline_keyboard": [][]map[string]string{
+							{
+								{"text": "🔄 Reset Traffic", "callback_data": "cl:reset:" + c.ID},
+								{"text": "⏸ Disable", "callback_data": "cl:toggle:" + c.ID},
+							},
+						},
+					}
+					for chatID := range allowed {
+						_ = w.sendMessage(token, chatID, msg, kb)
+					}
+				}
+			} else if float64(used) >= float64(c.TotalBytes)*0.90 {
+				tgAlerts.mu.Lock()
+				marker := c.LastResetAt
+				if marker == 0 {
+					marker = 1
+				}
+				already := tgAlerts.quotaWarned[c.ID] == marker
+				if !already {
+					tgAlerts.quotaWarned[c.ID] = marker
+				}
+				tgAlerts.mu.Unlock()
+
+				if !already {
+					pct := int((float64(used) / float64(c.TotalBytes)) * 100)
+					msg := fmt.Sprintf(
+						"⚠️ <b>Client Quota Low (%d%%)</b>\n\n"+
+							"• <b>Client:</b> <code>%s</code>\n"+
+							"• <b>Used:</b> %s / %s",
+						pct, c.Email, tgFmtBytes(used), tgFmtBytes(c.TotalBytes),
+					)
+					kb := map[string]any{
+						"inline_keyboard": [][]map[string]string{
+							{
+								{"text": "🔄 Reset Traffic", "callback_data": "cl:reset:" + c.ID},
+								{"text": "👤 View Client", "callback_data": "cl:view:" + c.ID},
+							},
+						},
+					}
+					for chatID := range allowed {
+						_ = w.sendMessage(token, chatID, msg, kb)
+					}
+				}
+			}
+		}
+
+		// Expiry checks (Expired & < 24h remaining)
+		if notifyExpiry && c.ExpiryAt > 0 {
+			if c.ExpiryAt <= nowMs {
+				tgAlerts.mu.Lock()
+				already := tgAlerts.expDone[c.ID] == c.ExpiryAt
+				if !already {
+					tgAlerts.expDone[c.ID] = c.ExpiryAt
+				}
+				tgAlerts.mu.Unlock()
+
+				if !already {
+					msg := fmt.Sprintf(
+						"⏰ <b>Client Expired</b>\n\n"+
+							"• <b>Client:</b> <code>%s</code>\n"+
+							"• <b>Expired At:</b> %s",
+						c.Email, time.UnixMilli(c.ExpiryAt).Format("2006-01-02 15:04"),
+					)
+					kb := map[string]any{
+						"inline_keyboard": [][]map[string]string{
+							{
+								{"text": "📅 +30 Days", "callback_data": "cl:ext30:" + c.ID},
+								{"text": "⏸ Disable", "callback_data": "cl:toggle:" + c.ID},
+							},
+						},
+					}
+					for chatID := range allowed {
+						_ = w.sendMessage(token, chatID, msg, kb)
+					}
+				}
+			} else if c.ExpiryAt <= soonMs {
+				tgAlerts.mu.Lock()
+				already := tgAlerts.expSoon[c.ID] == c.ExpiryAt
+				if !already {
+					tgAlerts.expSoon[c.ID] = c.ExpiryAt
+				}
+				tgAlerts.mu.Unlock()
+
+				if !already {
+					remHrs := int(time.Until(time.UnixMilli(c.ExpiryAt)).Hours())
+					if remHrs < 1 {
+						remHrs = 1
+					}
+					msg := fmt.Sprintf(
+						"⏳ <b>Client Expiring Soon (~%dh left)</b>\n\n"+
+							"• <b>Client:</b> <code>%s</code>\n"+
+							"• <b>Expires At:</b> %s",
+						remHrs, c.Email, time.UnixMilli(c.ExpiryAt).Format("2006-01-02 15:04"),
+					)
+					kb := map[string]any{
+						"inline_keyboard": [][]map[string]string{
+							{
+								{"text": "📅 +30 Days", "callback_data": "cl:ext30:" + c.ID},
+								{"text": "👤 View Client", "callback_data": "cl:view:" + c.ID},
+							},
+						},
+					}
+					for chatID := range allowed {
+						_ = w.sendMessage(token, chatID, msg, kb)
+					}
+				}
+			}
+		}
+	}
 }
