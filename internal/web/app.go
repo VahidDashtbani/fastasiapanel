@@ -2296,6 +2296,7 @@ func (a *App) getXrayLogs(w http.ResponseWriter, r *http.Request) {
 	level := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("level")))
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 
+	_ = os.MkdirAll("data", 0o755)
 	file := "data/xray-error.log"
 	if logType == "access" {
 		file = "data/xray-access.log"
