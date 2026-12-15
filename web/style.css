@@ -716,3 +716,115 @@ input.ltr, .ltr { direction: ltr; text-align: left; }
 .cl-pg-btn.active { background: var(--accent, #3b82f6) !important; color: #fff !important; border-color: var(--accent, #3b82f6) !important; }
 .cl-pg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .cl-pg-dots { font-size: 12px; color: var(--muted); padding: 0 4px; }
+
+/* ==========================================================================
+   3D Glassmorphism Dashboard Enhancements (Obsidian & Emerald)
+   ========================================================================== */
+.glass-3d {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(145deg, rgba(20, 32, 28, 0.72), rgba(10, 17, 15, 0.86)) !important;
+  backdrop-filter: blur(22px) saturate(150%);
+  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  box-shadow:
+    0 18px 38px -12px rgba(0, 0, 0, 0.62),
+    0 4px 12px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 230, 118, 0.08) !important;
+  transform-style: preserve-3d;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+:root[data-theme="light"] .glass-3d {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.86), rgba(241, 247, 245, 0.78)) !important;
+  border: 1px solid rgba(15, 23, 42, 0.09) !important;
+  box-shadow:
+    0 16px 34px -12px rgba(15, 23, 42, 0.12),
+    0 4px 10px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -1px 0 rgba(5, 150, 105, 0.12) !important;
+}
+
+.glass-3d:hover {
+  border-color: rgba(0, 230, 118, 0.42) !important;
+  box-shadow:
+    0 24px 48px -14px rgba(0, 0, 0, 0.72),
+    0 0 24px rgba(0, 230, 118, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}
+
+:root[data-theme="light"] .glass-3d:hover {
+  border-color: rgba(5, 150, 105, 0.42) !important;
+  box-shadow:
+    0 20px 42px -12px rgba(5, 150, 105, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 1) !important;
+}
+
+.glass-sheen {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    360px circle at var(--mx, 20%) var(--my, 15%),
+    rgba(0, 230, 118, 0.13),
+    transparent 65%
+  );
+  opacity: 0;
+  transition: opacity 0.25s ease;
+  z-index: 0;
+}
+
+.glass-3d:hover .glass-sheen {
+  opacity: 1;
+}
+
+.glass-3d > *:not(.glass-sheen) {
+  position: relative;
+  z-index: 1;
+}
+
+.glass-hero {
+  background:
+    radial-gradient(circle at 8% 15%, rgba(0, 230, 118, 0.18), transparent 46%),
+    radial-gradient(circle at 92% 85%, rgba(56, 189, 248, 0.14), transparent 50%),
+    linear-gradient(135deg, rgba(18, 31, 27, 0.82), rgba(9, 15, 13, 0.9)) !important;
+}
+
+:root[data-theme="light"] .glass-hero {
+  background:
+    radial-gradient(circle at 8% 15%, rgba(16, 185, 129, 0.14), transparent 46%),
+    radial-gradient(circle at 92% 85%, rgba(56, 189, 248, 0.11), transparent 50%),
+    linear-gradient(135deg, rgba(255, 255, 255, 0.92), rgba(240, 253, 250, 0.85)) !important;
+}
+
+.dash-hero-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.dash-hero-title strong {
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+
+.glass-pill {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme="light"] .glass-pill {
+  background: rgba(255, 255, 255, 0.72) !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+.dash-gauges-3d .ring {
+  box-shadow:
+    0 8px 20px rgba(0, 0, 0, 0.36),
+    0 0 16px color-mix(in srgb, var(--ring-c, var(--accent)) 32%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.18);
+}
