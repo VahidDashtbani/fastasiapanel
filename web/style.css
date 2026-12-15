@@ -954,3 +954,4 @@ input.ltr, .ltr { direction: ltr; text-align: left; }
     0 0 18px color-mix(in srgb, var(--ring-c, var(--accent)) 36%, transparent),
     inset 0 1px 1px rgba(255, 255, 255, 0.18);
 }
+.side-doc-card, .side-doc-btn { box-sizing: border-box; max-width: 100%; }
