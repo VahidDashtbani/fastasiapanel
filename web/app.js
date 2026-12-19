@@ -4882,3 +4882,99 @@ function fapMakeScannableQR(text, sizePx) {
     mountSelfHealCard();
   });
 })();
+
+
+/* SELF_HEAL_INBOUND_FORM_PATCH */
+(function () {
+  function mountSelfHealInInboundForm() {
+    var modalRoot = document.getElementById('modalRoot') || document.body;
+    if (!modalRoot) return;
+    var forms = modalRoot.querySelectorAll('form');
+    forms.forEach(function (form) {
+      if (form.querySelector('#shInboundFormCard')) return;
+      var txt = form.textContent || '';
+      if (txt.indexOf('Basic & Protocol Settings') === -1 && txt.indexOf('Enable Inbound') === -1) return;
+
+      var wrap = document.createElement('div');
+      wrap.id = 'shInboundFormCard';
+      wrap.style.cssText = 'margin-top:14px;padding:14px;border-radius:14px;border:1px solid rgba(16,185,129,0.22);background:rgba(6,78,59,0.16);';
+      wrap.innerHTML =
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px;">' +
+          '<div>' +
+            '<div style="font-size:13px;font-weight:700;color:#6ee7b7;">Self-Healing (Optional)</div>' +
+            '<div style="font-size:11px;color:#94a3b8;">Auto-rotate blocked Port or SNI/Host from your pool.</div>' +
+          '</div>' +
+          '<label style="display:flex;align-items:center;gap:6px;margin:0;cursor:pointer;font-size:12px;font-weight:600;">' +
+            '<input type="checkbox" id="shFormEnabled" /> Enable' +
+          '</label>' +
+        '</div>' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">' +
+          '<label style="margin:0;">' +
+            '<span style="display:block;font-size:11.5px;margin-bottom:4px;">Port Pool (comma separated)</span>' +
+            '<input type="text" id="shFormPorts" class="mono" placeholder="8443, 2053, 2083" />' +
+          '</label>' +
+          '<label style="margin:0;">' +
+            '<span style="display:block;font-size:11.5px;margin-bottom:4px;">SNI / Host Pool (comma separated)</span>' +
+            '<input type="text" id="shFormSnis" class="mono" placeholder="www.bing.com, www.microsoft.com" />' +
+          '</label>' +
+        '</div>' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;gap:8px;flex-wrap:wrap;">' +
+          '<label style="display:flex;align-items:center;gap:6px;font-size:11.5px;margin:0;cursor:pointer;">' +
+            '<input type="checkbox" id="shFormNotify" checked /> Telegram Alert' +
+          '</label>' +
+          '<span style="font-size:11px;color:#94a3b8;">Saves with global Self-Healing pool</span>' +
+        '</div>';
+
+      var actions = form.querySelector('.modal-actions') || form.lastElementChild;
+      if (actions && actions.parentNode === form) {
+        form.insertBefore(wrap, actions);
+      } else {
+        form.appendChild(wrap);
+      }
+
+      var apiCall = typeof window.api === 'function' ? window.api : function (m, p, body) {
+        return fetch('api/' + p, {
+          method: m,
+          headers: body ? { 'Content-Type': 'application/json' } : {},
+          body: body ? JSON.stringify(body) : undefined
+        }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+      };
+
+      apiCall('GET', 'selfheal').then(function (cfg) {
+        if (!cfg) return;
+        var en = wrap.querySelector('#shFormEnabled');
+        var ps = wrap.querySelector('#shFormPorts');
+        var ss = wrap.querySelector('#shFormSnis');
+        var nf = wrap.querySelector('#shFormNotify');
+        if (en) en.checked = !!cfg.enabled;
+        if (ps) ps.value = Array.isArray(cfg.port_pool) ? cfg.port_pool.join(', ') : '';
+        if (ss) ss.value = Array.isArray(cfg.sni_pool) ? cfg.sni_pool.join(', ') : '';
+        if (nf) nf.checked = cfg.notify_telegram !== false;
+      }).catch(function () {});
+
+      form.addEventListener('submit', function () {
+        var en = wrap.querySelector('#shFormEnabled');
+        var ps = wrap.querySelector('#shFormPorts');
+        var ss = wrap.querySelector('#shFormSnis');
+        var nf = wrap.querySelector('#shFormNotify');
+        var remarkInput = form.querySelector('input[name="remark"], input[placeholder*="Remark"], input[type="text"]');
+        var ports = (ps ? ps.value : '').split(',').map(function (x) { return parseInt(x.trim(), 10); }).filter(function (n) { return n > 0 && n < 65536; });
+        var snis = (ss ? ss.value : '').split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+        apiCall('POST', 'selfheal', {
+          enabled: !!(en && en.checked),
+          inbound_tag: remarkInput ? (remarkInput.value || '').trim() : '',
+          cooldown_minutes: 15,
+          port_pool: ports,
+          sni_pool: snis,
+          notify_telegram: !!(nf && nf.checked)
+        }).catch(function () {});
+      });
+    });
+  }
+
+  var mo = new MutationObserver(mountSelfHealInInboundForm);
+  document.addEventListener('DOMContentLoaded', function () {
+    mo.observe(document.body, { childList: true, subtree: true });
+    mountSelfHealInInboundForm();
+  });
+})();
