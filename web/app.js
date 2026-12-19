@@ -4776,3 +4776,109 @@ function fapMakeScannableQR(text, sizePx) {
     }
   }, true);
 })();
+
+
+/* SELF_HEAL_UI_PATCH */
+(function () {
+  function mountSelfHealCard() {
+    if (document.getElementById('selfHealCard')) return;
+    var view = document.getElementById('view');
+    if (!view) return;
+    var txt = (view.textContent || '');
+    if (txt.indexOf('Telegram Management Bot') === -1 && txt.indexOf('Telegram Bot Management') === -1) return;
+
+    var card = document.createElement('div');
+    card.id = 'selfHealCard';
+    card.className = 'vision-card';
+    card.style.cssText = 'padding:20px;margin-top:18px;';
+    card.innerHTML =
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;">' +
+        '<div>' +
+          '<h3 style="margin:0;font-size:15.5px;font-weight:700;color:var(--text-strong,#fff);">Self-Healing (Optional)</h3>' +
+          '<div class="muted" style="font-size:12px;margin-top:2px;">Automatically rotate blocked Port or SNI/Host from your backup pool. Disabled by default.</div>' +
+        '</div>' +
+        '<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;">' +
+          '<input type="checkbox" id="shEnabled" />' +
+          '<span style="font-size:12.5px;font-weight:600;">Enable</span>' +
+        '</label>' +
+      '</div>' +
+      '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;">' +
+        '<label style="margin:0;">' +
+          '<span style="display:block;font-size:12px;margin-bottom:4px;">Target Inbound Tag</span>' +
+          '<input type="text" id="shInboundTag" placeholder="vless-ws-8443" />' +
+        '</label>' +
+        '<label style="margin:0;">' +
+          '<span style="display:block;font-size:12px;margin-bottom:4px;">Cooldown (Minutes)</span>' +
+          '<input type="number" id="shCooldown" value="15" min="1" />' +
+        '</label>' +
+        '<label style="margin:0;">' +
+          '<span style="display:block;font-size:12px;margin-bottom:4px;">Port Pool (comma separated)</span>' +
+          '<input type="text" id="shPorts" class="mono" placeholder="8443, 2053, 2083, 2087" />' +
+        '</label>' +
+        '<label style="margin:0;">' +
+          '<span style="display:block;font-size:12px;margin-bottom:4px;">SNI / Host Pool (comma separated)</span>' +
+          '<input type="text" id="shSnis" class="mono" placeholder="www.bing.com, www.microsoft.com" />' +
+        '</label>' +
+      '</div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px;">' +
+        '<label style="display:flex;align-items:center;gap:8px;font-size:12px;margin:0;cursor:pointer;">' +
+          '<input type="checkbox" id="shNotify" checked />' +
+          '<span>Send Telegram alert on auto-rotation</span>' +
+        '</label>' +
+        '<button type="button" class="btn sm" id="shSaveBtn">Save Self-Healing</button>' +
+      '</div>';
+
+    view.appendChild(card);
+
+    var apiCall = typeof window.api === 'function' ? window.api : function (m, p, body) {
+      return fetch('api/' + p, {
+        method: m,
+        headers: body ? { 'Content-Type': 'application/json' } : {},
+        body: body ? JSON.stringify(body) : undefined
+      }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); });
+    };
+
+    apiCall('GET', 'selfheal').then(function (cfg) {
+      if (!cfg) return;
+      document.getElementById('shEnabled').checked = !!cfg.enabled;
+      document.getElementById('shInboundTag').value = cfg.inbound_tag || '';
+      document.getElementById('shCooldown').value = cfg.cooldown_minutes || 15;
+      document.getElementById('shPorts').value = Array.isArray(cfg.port_pool) ? cfg.port_pool.join(', ') : '';
+      document.getElementById('shSnis').value = Array.isArray(cfg.sni_pool) ? cfg.sni_pool.join(', ') : '';
+      document.getElementById('shNotify').checked = cfg.notify_telegram !== false;
+    }).catch(function () {});
+
+    document.getElementById('shSaveBtn').addEventListener('click', function () {
+      var btn = this;
+      btn.disabled = true;
+      var ports = document.getElementById('shPorts').value
+        .split(',').map(function (x) { return parseInt(x.trim(), 10); })
+        .filter(function (n) { return n > 0 && n < 65536; });
+      var snis = document.getElementById('shSnis').value
+        .split(',').map(function (x) { return x.trim(); })
+        .filter(Boolean);
+
+      apiCall('POST', 'selfheal', {
+        enabled: document.getElementById('shEnabled').checked,
+        inbound_tag: document.getElementById('shInboundTag').value.trim(),
+        cooldown_minutes: parseInt(document.getElementById('shCooldown').value, 10) || 15,
+        port_pool: ports,
+        sni_pool: snis,
+        notify_telegram: document.getElementById('shNotify').checked
+      }).then(function () {
+        if (typeof window.toast === 'function') window.toast('Self-Healing settings saved');
+      }).catch(function (e) {
+        if (typeof window.fail === 'function') window.fail(e);
+      }).finally(function () {
+        btn.disabled = false;
+      });
+    });
+  }
+
+  var obs = new MutationObserver(function () { mountSelfHealCard(); });
+  document.addEventListener('DOMContentLoaded', function () {
+    var view = document.getElementById('view');
+    if (view) obs.observe(view, { childList: true, subtree: true });
+    mountSelfHealCard();
+  });
+})();

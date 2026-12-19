@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fastasiapanel/internal/selfheal"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -260,6 +261,8 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET "+b+"/api/settings", req(a.getSettings))
 	mux.HandleFunc("POST "+b+"/api/settings", req(a.saveSettings))
 	mux.HandleFunc("POST "+b+"/api/telegram/test", req(a.testTelegramBot))
+	mux.HandleFunc("GET "+b+"/api/selfheal", a.protect("system:read", a.getSelfHeal))
+	mux.HandleFunc("POST "+b+"/api/selfheal", req(a.saveSelfHeal))
 
 	mux.HandleFunc("GET "+b+"/api/inbounds", a.protect("inbounds:read", a.listInbounds))
 	mux.HandleFunc("POST "+b+"/api/inbounds", a.protect("inbounds:write", a.createInbound))
@@ -2431,4 +2434,30 @@ func (a *App) restore(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	a.finish(w, err, map[string]bool{"ok": true})
+}
+
+
+var globalSelfHeal = selfheal.NewManager("data/selfheal.json")
+
+func (a *App) getSelfHeal(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(globalSelfHeal.Get())
+}
+
+func (a *App) saveSelfHeal(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	var cfg selfheal.Config
+	if err := json.NewDecoder(r.Body).Decode(&cfg); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
+		return
+	}
+	if err := globalSelfHeal.Save(cfg); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "config": cfg})
 }
