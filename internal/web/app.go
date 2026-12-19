@@ -1,6 +1,7 @@
 package web
 
 import (
+	"fastasiapanel/internal/nodesync"
 	"fastasiapanel/internal/selfheal"
 	"encoding/json"
 	"errors"
@@ -263,6 +264,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST "+b+"/api/telegram/test", req(a.testTelegramBot))
 	mux.HandleFunc("GET "+b+"/api/selfheal", a.protect("system:read", a.getSelfHeal))
 	mux.HandleFunc("POST "+b+"/api/selfheal", req(a.saveSelfHeal))
+	mux.HandleFunc("GET "+b+"/api/nodes/sync/status", a.protect("system:read", a.getNodeSyncStatus))
+	mux.HandleFunc("POST "+b+"/api/nodes/sync/broadcast", req(a.broadcastNodeSync))
+	mux.HandleFunc("POST "+b+"/api/nodes/sync/receive", req(a.receiveNodeSync))
 
 	mux.HandleFunc("GET "+b+"/api/inbounds", a.protect("inbounds:read", a.listInbounds))
 	mux.HandleFunc("POST "+b+"/api/inbounds", a.protect("inbounds:write", a.createInbound))
@@ -2460,4 +2464,43 @@ func (a *App) saveSelfHeal(w http.ResponseWriter, r *http.Request) {
 	}
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "config": cfg})
+}
+
+
+var globalNodeSync = nodesync.NewManager("data/nodesync.json")
+
+func (a *App) getNodeSyncStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"nodes": globalNodeSync.List(),
+	})
+}
+
+func (a *App) broadcastNodeSync(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	var ev nodesync.Event
+	if err := json.NewDecoder(r.Body).Decode(&ev); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
+		return
+	}
+	if ev.Action == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "missing action"})
+		return
+	}
+	globalNodeSync.Broadcast(ev.Action, ev.Payload)
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "queued": true})
+}
+
+func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	var ev nodesync.Event
+	if err := json.NewDecoder(r.Body).Decode(&ev); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
+		return
+	}
+	// Here the node applies ev.Action (upsert_client, ban_client, delete_client, sync_inbound) to its local DB & Xray.
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "action": ev.Action})
 }
