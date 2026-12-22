@@ -5127,3 +5127,182 @@ function fapMakeScannableQR(text, sizePx) {
   obs.observe(document.documentElement, { childList: true, subtree: true });
   setTimeout(tryMount, 500);
 })();
+
+
+/* === FASTASIAPANEL_CHEETAH_LOADER === */
+(function () {
+  if (window.__fapCheetahLoaderInit) return;
+  window.__fapCheetahLoaderInit = true;
+
+  var style = document.createElement("style");
+  style.textContent = `
+    #fap-cheetah-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      background: rgba(9, 13, 22, 0.72);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s ease;
+    }
+    #fap-cheetah-overlay.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .fap-cheetah-track {
+      position: relative;
+      width: 170px;
+      height: 68px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .fap-cheetah-svg {
+      width: 118px;
+      height: 64px;
+      animation: fapCheetahBounce 0.34s ease-in-out infinite alternate;
+      filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.45));
+    }
+    .fap-leg-front {
+      transform-origin: 82px 34px;
+      animation: fapLegRunA 0.34s ease-in-out infinite alternate;
+    }
+    .fap-leg-back {
+      transform-origin: 34px 34px;
+      animation: fapLegRunB 0.34s ease-in-out infinite alternate;
+    }
+    .fap-speed-line {
+      position: absolute;
+      height: 2px;
+      border-radius: 99px;
+      background: linear-gradient(90deg, transparent, #38bdf8, transparent);
+      animation: fapSpeedDash 0.45s linear infinite;
+    }
+    .fap-cheetah-label {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      color: #e2e8f0;
+      font-family: inherit;
+    }
+    @keyframes fapCheetahBounce {
+      from { transform: translateY(2px) rotate(-1deg); }
+      to   { transform: translateY(-4px) rotate(1.5deg); }
+    }
+    @keyframes fapLegRunA {
+      from { transform: rotate(-28deg); }
+      to   { transform: rotate(28deg); }
+    }
+    @keyframes fapLegRunB {
+      from { transform: rotate(28deg); }
+      to   { transform: rotate(-28deg); }
+    }
+    @keyframes fapSpeedDash {
+      from { transform: translateX(180px); opacity: 0; }
+      30%  { opacity: 0.9; }
+      to   { transform: translateX(-180px); opacity: 0; }
+    }
+  `;
+  document.head.appendChild(style);
+
+  var overlay = document.createElement("div");
+  overlay.id = "fap-cheetah-overlay";
+  overlay.innerHTML = `
+    <div class="fap-cheetah-track">
+      <div class="fap-speed-line" style="top:18px;width:54px;animation-delay:0s;"></div>
+      <div class="fap-speed-line" style="top:38px;width:42px;animation-delay:0.15s;"></div>
+      <div class="fap-speed-line" style="top:54px;width:62px;animation-delay:0.28s;"></div>
+      <svg class="fap-cheetah-svg" viewBox="0 0 120 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- Tail -->
+        <path d="M24 31 C14 27, 8 20, 4 14" stroke="#f59e0b" stroke-width="4" stroke-linecap="round"/>
+        <!-- Body -->
+        <path d="M26 32 C42 22, 68 21, 86 27 C92 29, 98 25, 102 22 C106 20, 111 22, 112 26 C113 29, 108 32, 102 32 C94 33, 86 38, 74 39 C58 41, 40 40, 26 32 Z" fill="#f59e0b"/>
+        <!-- Spots -->
+        <circle cx="44" cy="30" r="1.8" fill="#1e293b"/>
+        <circle cx="53" cy="27" r="1.6" fill="#1e293b"/>
+        <circle cx="62" cy="31" r="1.9" fill="#1e293b"/>
+        <circle cx="71" cy="28" r="1.5" fill="#1e293b"/>
+        <circle cx="38" cy="34" r="1.5" fill="#1e293b"/>
+        <!-- Ear & Eye -->
+        <path d="M101 21 L103 16 L106 20" fill="#f59e0b"/>
+        <circle cx="107" cy="25" r="1.3" fill="#0f172a"/>
+        <!-- Front Leg -->
+        <path class="fap-leg-front" d="M84 35 L95 52 L103 55" stroke="#f59e0b" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- Back Leg -->
+        <path class="fap-leg-back" d="M34 34 L22 50 L14 54" stroke="#d97706" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </div>
+    <div class="fap-cheetah-label">Loading...</div>
+  `;
+
+  function mount() {
+    if (!document.getElementById("fap-cheetah-overlay") && document.body) {
+      document.body.appendChild(overlay);
+    }
+  }
+  if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
+
+  var activeCount = 0;
+  var showTimer = null;
+
+  function showLoader(label) {
+    mount();
+    var lbl = overlay.querySelector(".fap-cheetah-label");
+    if (lbl && label) lbl.textContent = label;
+    if (showTimer) clearTimeout(showTimer);
+    showTimer = setTimeout(function () {
+      overlay.classList.add("active");
+    }, 150);
+  }
+
+  function hideLoader() {
+    if (showTimer) {
+      clearTimeout(showTimer);
+      showTimer = null;
+    }
+    overlay.classList.remove("active");
+  }
+
+  window.fapShowCheetahLoader = showLoader;
+  window.fapHideCheetahLoader = hideLoader;
+
+  // Hook into fetch so slow section/API transitions automatically show the cheetah
+  var origFetch = window.fetch;
+  if (typeof origFetch === "function") {
+    window.fetch = function () {
+      var url = String((arguments[0] && arguments[0].url) || arguments[0] || "");
+      var skip = /traffic|poll|ping|heartbeat/i.test(url);
+      if (!skip) {
+        activeCount++;
+        if (activeCount === 1) showLoader("Loading...");
+      }
+      return origFetch.apply(this, arguments).finally(function () {
+        if (!skip) {
+          activeCount = Math.max(0, activeCount - 1);
+          if (activeCount === 0) hideLoader();
+        }
+      });
+    };
+  }
+
+  // Trigger briefly on navigation clicks for instant visual feedback
+  document.addEventListener("click", function (e) {
+    var nav = e.target && e.target.closest ? e.target.closest("a, button, [data-tab], [data-view], .nav-item") : null;
+    if (!nav) return;
+    var isNav = nav.matches("[data-tab], [data-view], .nav-item, nav a, .sidebar a, .sidebar button");
+    if (isNav) {
+      showLoader("Switching section...");
+      setTimeout(function () {
+        if (activeCount === 0) hideLoader();
+      }, 450);
+    }
+  });
+})();
