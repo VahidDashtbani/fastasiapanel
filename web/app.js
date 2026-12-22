@@ -5144,12 +5144,12 @@ function fapMakeScannableQR(text, sizePx) {
       align-items: center;
       justify-content: center;
       gap: 10px;
-      background: rgba(8, 12, 20, 0.6);
+      background: rgba(8, 12, 20, 0.52);
       backdrop-filter: blur(4px);
       -webkit-backdrop-filter: blur(4px);
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.1s ease;
+      transition: opacity 0.12s ease;
     }
     #fap-cheetah-overlay.active {
       opacity: 1;
@@ -5161,11 +5161,11 @@ function fapMakeScannableQR(text, sizePx) {
       max-height: 76px;
       object-fit: contain;
       filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.45));
-      animation: fapCheetahBounce 0.34s ease-in-out infinite alternate;
+      animation: fapCheetahBounce 0.3s ease-in-out infinite alternate;
     }
     .fap-cheetah-bar {
       width: 150px;
-      height: 7px;
+      height: 6px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.14);
       overflow: hidden;
@@ -5175,7 +5175,7 @@ function fapMakeScannableQR(text, sizePx) {
       height: 100%;
       border-radius: 999px;
       background: #22c55e;
-      animation: fapBarSlide 0.52s ease-in-out infinite;
+      animation: fapBarSlide 0.5s ease-in-out infinite;
     }
     .fap-cheetah-label {
       font-size: 11px;
@@ -5186,8 +5186,8 @@ function fapMakeScannableQR(text, sizePx) {
       font-family: inherit;
     }
     @keyframes fapCheetahBounce {
-      from { transform: translateY(2px) scale(1); }
-      to   { transform: translateY(-4px) scale(1.02); }
+      from { transform: translateY(2px); }
+      to   { transform: translateY(-4px); }
     }
     @keyframes fapBarSlide {
       0%   { transform: translateX(-100%); }
@@ -5211,54 +5211,27 @@ function fapMakeScannableQR(text, sizePx) {
   }
   if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
 
-  var activeCount = 0;
-  var showTimer = null;
+  var hideTimer = null;
 
-  function showLoader(label) {
+  function showLoader(durationMs) {
     mount();
-    var lbl = overlay.querySelector(".fap-cheetah-label");
-    if (lbl && label) lbl.textContent = label;
-    if (showTimer) clearTimeout(showTimer);
-    showTimer = setTimeout(function () {
-      overlay.classList.add("active");
-    }, 60);
-  }
-
-  function hideLoader() {
-    if (showTimer) {
-      clearTimeout(showTimer);
-      showTimer = null;
-    }
-    overlay.classList.remove("active");
+    if (hideTimer) clearTimeout(hideTimer);
+    overlay.classList.add("active");
+    hideTimer = setTimeout(function () {
+      overlay.classList.remove("active");
+    }, durationMs || 260);
   }
 
   window.fapShowCheetahLoader = showLoader;
-  window.fapHideCheetahLoader = hideLoader;
+  window.fapHideCheetahLoader = function () {
+    if (hideTimer) clearTimeout(hideTimer);
+    overlay.classList.remove("active");
+  };
 
-  var origFetch = window.fetch;
-  if (typeof origFetch === "function") {
-    window.fetch = function () {
-      var url = String((arguments[0] && arguments[0].url) || arguments[0] || "");
-      var skip = /traffic|poll|ping|heartbeat/i.test(url);
-      if (!skip) {
-        activeCount++;
-        if (activeCount === 1) showLoader("Loading");
-      }
-      return origFetch.apply(this, arguments).finally(function () {
-        if (!skip) {
-          activeCount = Math.max(0, activeCount - 1);
-          if (activeCount === 0) hideLoader();
-        }
-      });
-    };
-  }
-
+  // Show ONLY on explicit sidebar/nav section switches (never on background fetch polling)
   document.addEventListener("click", function (e) {
     var nav = e.target && e.target.closest ? e.target.closest("[data-tab], [data-view], .nav-item, nav a, .sidebar a, .sidebar button") : null;
     if (!nav) return;
-    showLoader("Loading");
-    setTimeout(function () {
-      if (activeCount === 0) hideLoader();
-    }, 180);
+    showLoader(260);
   });
 })();
