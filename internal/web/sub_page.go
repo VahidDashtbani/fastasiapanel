@@ -907,11 +907,11 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
   .fap-smart-card {
     background: rgba(15, 23, 42, 0.58);
     border: 1px solid rgba(255, 255, 255, 0.10);
-    border-radius: 16px;
+    border-radius: 18px;
     padding: 16px;
     margin-bottom: 12px;
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     box-sizing: border-box;
   }
   .fap-donut-row {
@@ -922,13 +922,13 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
   }
   .fap-donut-box {
     position: relative;
-    width: 104px;
-    height: 104px;
+    width: 106px;
+    height: 106px;
     flex-shrink: 0;
   }
   .fap-donut-box svg {
-    width: 104px;
-    height: 104px;
+    width: 106px;
+    height: 106px;
     transform: rotate(-90deg);
   }
   .fap-donut-center {
@@ -965,12 +965,12 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 12px;
+    margin-bottom: 10px;
   }
   .fap-apps-title {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 700;
-    color: #f8fafc;
+    color: #e2e8f0;
   }
   .fap-os-pill {
     font-size: 11px;
@@ -980,59 +980,79 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
     background: rgba(56, 189, 248, 0.15);
     color: #38bdf8;
   }
-  .fap-apps-grid {
+  .fap-apps-strip {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 2px 2px 8px;
+    margin-bottom: 10px;
+    scrollbar-width: none;
+  }
+  .fap-apps-strip::-webkit-scrollbar { display: none; }
+  .fap-app-chip {
+    flex-shrink: 0;
+    padding: 8px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #94a3b8;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    cursor: pointer;
+    font-family: inherit;
+    transition: transform 0.15s ease, background 0.15s ease, color 0.15s ease;
+  }
+  .fap-app-chip:hover { color: #f8fafc; }
+  .fap-app-chip.active {
+    color: #0f172a;
+    background: linear-gradient(135deg, #ffc65c, #ff4b3e);
+    border-color: transparent;
+    box-shadow: 0 6px 18px -6px rgba(255, 90, 60, 0.55);
+  }
+  .fap-main-actions {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1.4fr 1fr;
     gap: 8px;
   }
-  @media (max-width: 480px) {
-    .fap-apps-grid { grid-template-columns: 1fr; }
+  @media (max-width: 440px) {
+    .fap-main-actions { grid-template-columns: 1fr; }
   }
-  .fap-app-btn {
+  .fap-action-btn {
+    text-decoration: none;
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 13px;
+    font-weight: 700;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 10px 12px;
-    border-radius: 12px;
-    text-decoration: none;
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.10);
+    justify-content: center;
+    gap: 7px;
+    cursor: pointer;
+    border: 0;
+    font-family: inherit;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+  }
+  .fap-action-btn:active { transform: scale(0.97); }
+  .fap-action-primary {
+    color: #0f172a;
+    background: linear-gradient(135deg, #ffc65c, #ff4b3e);
+  }
+  .fap-action-secondary {
     color: #f8fafc;
-    font-size: 13px;
-    font-weight: 600;
-    transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
-  }
-  .fap-app-btn:hover {
-    transform: translateY(-1px);
-    background: rgba(255, 255, 255, 0.08);
-    border-color: rgba(56, 189, 248, 0.45);
-  }
-  .fap-app-btn.recommended {
-    border-color: rgba(34, 197, 94, 0.55);
-    background: rgba(34, 197, 94, 0.10);
-  }
-  .fap-app-tag {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 2px 6px;
-    border-radius: 6px;
-    background: rgba(255, 255, 255, 0.08);
-    color: #cbd5e1;
-    white-space: nowrap;
-  }
-  .fap-app-btn.recommended .fap-app-tag {
-    background: rgba(34, 197, 94, 0.22);
-    color: #4ade80;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.12);
   }
 </style>
 <script>
 /* === FAP_SMART_SUB_ENHANCER === */
 (function () {
+  var NAME = "FastAsian";
+  var enc = encodeURIComponent;
+
   function detectOS() {
     var ua = navigator.userAgent || "";
+    if (/iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) return "iOS";
     if (/android/i.test(ua)) return "Android";
-    if (/iPad|iPhone|iPod/.test(ua)) return "iOS";
     if (/Windows/i.test(ua)) return "Windows";
     if (/Macintosh|Mac OS X/i.test(ua)) return "macOS";
     if (/Linux/i.test(ua)) return "Linux";
@@ -1065,7 +1085,6 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
 
   function readUsedTotal() {
     var text = (document.body.innerText || "").replace(/\s+/g, " ");
-    // Strictly match "Used / Total <used> / <total>" so Upload/Download is never picked
     var m = text.match(/Used\s*\/\s*Total\s*([\d.]+\s*(?:B|KB|MB|GB|TB))\s*\/\s*(Unlimited|[\d.]+\s*(?:B|KB|MB|GB|TB))/i);
     if (m) {
       var usedStr = m[1].trim();
@@ -1087,8 +1106,6 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
     if (document.getElementById("fap-smart-sub-wrap")) return;
 
     var subUrl = getSubUrl();
-    var encUrl = encodeURIComponent(subUrl);
-    var b64Url = safeB64(subUrl);
     var os = detectOS();
     var quota = readUsedTotal();
 
@@ -1126,30 +1143,26 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
         '</div>';
     }
 
-    var apps = [
-      { name: "FastAsian", os: ["Android"], href: "fastasian://import/" + encUrl, tag: "Android" },
-      { name: "v2rayNG", os: ["Android"], href: "v2rayng://install-sub?url=" + encUrl, tag: "Android" },
-      { name: "v2rayN", os: ["Windows"], href: "v2rayn://install-sub?url=" + encUrl, tag: "Windows" },
-      { name: "V2Box", os: ["iOS", "Android"], href: "v2box://install-sub?url=" + encUrl, tag: "iOS/Android" },
-      { name: "Hiddify", os: ["Android", "iOS", "Windows", "macOS", "Linux"], href: "hiddify://install-sub?url=" + encUrl, tag: "All OS" },
-      { name: "Streisand", os: ["iOS"], href: "streisand://import/" + subUrl, tag: "iOS" },
-      { name: "Shadowrocket", os: ["iOS"], href: "sub://" + b64Url, tag: "iOS" },
-      { name: "Karing", os: ["Android", "iOS", "Windows", "macOS"], href: "karing://install-config?url=" + encUrl, tag: "All OS" }
+    var APPS = [
+      { id: "fastasian",    name: "FastAsian",    url: function (u) { return "fastasian://install-sub?url=" + enc(u) + "&name=" + enc(NAME); } },
+      { id: "v2rayng",      name: "v2rayNG",      url: function (u) { return "v2rayng://install-sub?url=" + enc(u) + "&name=" + enc(NAME); } },
+      { id: "v2rayn",       name: "v2rayN",       url: function (u) { return "v2rayn://install-sub?url=" + enc(u) + "&name=" + enc(NAME); } },
+      { id: "hiddify",      name: "Hiddify",      url: function (u) { return "hiddify://import/" + u + "#" + enc(NAME); } },
+      { id: "streisand",    name: "Streisand",    url: function (u) { return "streisand://import/" + u; } },
+      { id: "shadowrocket", name: "Shadowrocket", url: function (u) { return "sub://" + safeB64(u) + "#" + enc(NAME); } },
+      { id: "v2box",        name: "V2Box",        url: function (u) { return "v2box://install-sub?url=" + enc(u) + "&name=" + enc(NAME); } },
+      { id: "nekobox",      name: "NekoBox",      url: function (u) { return "sn://subscription?url=" + enc(u) + "&name=" + enc(NAME); } },
+      { id: "happ",         name: "Happ",         url: function (u) { return "happ://add/" + u; } },
+      { id: "singbox",      name: "sing-box",     url: function (u) { return "sing-box://import-remote-profile?url=" + enc(u) + "#" + enc(NAME); } },
+      { id: "clash",        name: "Clash",        url: function (u) { return "clash://install-config?url=" + enc(u) + "&name=" + enc(NAME); } },
+      { id: "karing",       name: "Karing",       url: function (u) { return "karing://install-config?url=" + enc(u) + "&name=" + enc(NAME); } }
     ];
 
-    apps.sort(function (a, b) {
-      var aMatch = a.os.indexOf(os) !== -1 ? 1 : 0;
-      var bMatch = b.os.indexOf(os) !== -1 ? 1 : 0;
-      return bMatch - aMatch;
-    });
-
-    var btnsHtml = apps.map(function (a) {
-      var rec = a.os.indexOf(os) !== -1;
-      return '<a class="fap-app-btn' + (rec ? ' recommended' : '') + '" href="' + a.href + '">' +
-               '<span>' + a.name + '</span>' +
-               '<span class="fap-app-tag">' + (rec ? 'Best · ' + a.tag : a.tag) + '</span>' +
-             '</a>';
-    }).join("");
+    var cur = os === "iOS" ? "streisand" : (os === "Windows" ? "v2rayn" : "v2rayng");
+    try {
+      var saved = localStorage.getItem("fa_app");
+      if (saved && APPS.some(function (a) { return a.id === saved; })) cur = saved;
+    } catch (_) {}
 
     var wrap = document.createElement("div");
     wrap.id = "fap-smart-sub-wrap";
@@ -1158,13 +1171,17 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
       donutHtml +
       '<div class="fap-smart-card">' +
         '<div class="fap-apps-head">' +
-          '<div class="fap-apps-title">Open in App</div>' +
+          '<div class="fap-apps-title">Choose your app</div>' +
           '<span class="fap-os-pill">' + os + '</span>' +
         '</div>' +
-        '<div class="fap-apps-grid">' + btnsHtml + '</div>' +
+        '<div class="fap-apps-strip" id="fap-apps-strip"></div>' +
+        '<div class="fap-main-actions">' +
+          '<a class="fap-action-btn fap-action-primary" id="fap-add-btn" href="#">Add to v2rayNG</a>' +
+          '<button type="button" class="fap-action-btn fap-action-secondary" id="fap-copy-sub-btn">Copy Link</button>' +
+        '</div>' +
       '</div>';
 
-    // Place cleanly inside main card, right BEFORE "Decoded Configs" section
+    // Insert cleanly right BEFORE "Decoded Configs" section inside the main card
     var target = null;
     var allEls = document.querySelectorAll("h1, h2, h3, h4, div, section, p");
     for (var i = 0; i < allEls.length; i++) {
@@ -1180,6 +1197,50 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
       var main = document.querySelector("main, .container, .card, .wrap") || document.body;
       main.appendChild(wrap);
     }
+
+    var strip = document.getElementById("fap-apps-strip");
+    var addBtn = document.getElementById("fap-add-btn");
+    var copyBtn = document.getElementById("fap-copy-sub-btn");
+
+    function renderApps() {
+      strip.innerHTML = "";
+      APPS.forEach(function (a) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "fap-app-chip" + (a.id === cur ? " active" : "");
+        b.textContent = a.name;
+        b.onclick = function () {
+          cur = a.id;
+          try { localStorage.setItem("fa_app", cur); } catch (_) {}
+          renderApps();
+        };
+        strip.appendChild(b);
+      });
+      var app = APPS.find(function (a) { return a.id === cur; }) || APPS[0];
+      addBtn.href = app.url(subUrl);
+      addBtn.textContent = "Add to " + app.name;
+      var activeEl = strip.querySelector(".fap-app-chip.active");
+      if (activeEl && activeEl.scrollIntoView) {
+        activeEl.scrollIntoView({ inline: "center", block: "nearest" });
+      }
+    }
+
+    renderApps();
+
+    copyBtn.onclick = function () {
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(subUrl);
+      } else {
+        var ta = document.createElement("textarea");
+        ta.value = subUrl;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      copyBtn.textContent = "Copied ✓";
+      setTimeout(function () { copyBtn.textContent = "Copy Link"; }, 1800);
+    };
   }
 
   if (document.readyState === "loading") {
