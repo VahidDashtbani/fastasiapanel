@@ -5144,7 +5144,7 @@ function fapMakeScannableQR(text, sizePx) {
       align-items: center;
       justify-content: center;
       gap: 10px;
-      background: rgba(8, 12, 20, 0.56);
+      background: rgba(8, 12, 20, 0.6);
       backdrop-filter: blur(4px);
       -webkit-backdrop-filter: blur(4px);
       opacity: 0;
@@ -5155,16 +5155,17 @@ function fapMakeScannableQR(text, sizePx) {
       opacity: 1;
       pointer-events: auto;
     }
-    .fap-cheetah-svg {
+    .fap-cheetah-img {
       width: 150px;
-      height: 54px;
-      fill: #f8fafc;
-      filter: drop-shadow(0 0 10px rgba(248, 250, 252, 0.35));
-      animation: fapCheetahLeap 0.38s ease-in-out infinite alternate;
+      height: auto;
+      max-height: 76px;
+      object-fit: contain;
+      filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.45));
+      animation: fapCheetahBounce 0.34s ease-in-out infinite alternate;
     }
     .fap-cheetah-bar {
       width: 150px;
-      height: 8px;
+      height: 7px;
       border-radius: 999px;
       background: rgba(255, 255, 255, 0.14);
       overflow: hidden;
@@ -5174,19 +5175,19 @@ function fapMakeScannableQR(text, sizePx) {
       height: 100%;
       border-radius: 999px;
       background: #22c55e;
-      animation: fapBarSlide 0.55s ease-in-out infinite;
+      animation: fapBarSlide 0.52s ease-in-out infinite;
     }
     .fap-cheetah-label {
       font-size: 11px;
       font-weight: 700;
       letter-spacing: 1.2px;
       text-transform: uppercase;
-      color: #cbd5e1;
+      color: #e2e8f0;
       font-family: inherit;
     }
-    @keyframes fapCheetahLeap {
-      from { transform: translateY(2px) rotate(-1.5deg); }
-      to   { transform: translateY(-4px) rotate(1.5deg); }
+    @keyframes fapCheetahBounce {
+      from { transform: translateY(2px) scale(1); }
+      to   { transform: translateY(-4px) scale(1.02); }
     }
     @keyframes fapBarSlide {
       0%   { transform: translateX(-100%); }
@@ -5198,9 +5199,7 @@ function fapMakeScannableQR(text, sizePx) {
   var overlay = document.createElement("div");
   overlay.id = "fap-cheetah-overlay";
   overlay.innerHTML = `
-    <svg class="fap-cheetah-svg" viewBox="0 0 260 90" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <path d="M18 52 C32 45 48 31 66 29 C76 28 84 32 95 33 C114 35 134 34 150 28 C162 23 176 20 192 22 C202 23 210 27 215 33 C218 36 220 40 218 43 C214 44 208 42 203 40 C197 38 190 40 185 45 C192 49 201 55 206 64 C208 68 205 71 201 69 C195 62 188 55 180 51 C178 59 175 66 170 72 C167 75 163 72 164 68 C167 60 169 52 168 46 C158 50 144 53 128 52 C110 51 96 48 82 50 C70 52 56 60 44 71 C40 74 35 71 37 66 C45 57 54 49 62 44 C50 45 38 51 28 58 C24 61 19 57 22 53 C28 47 36 41 44 37 C34 38 24 44 16 49 C12 52 9 47 13 44 C26 35 44 24 64 23 C78 22 88 27 100 28 C118 30 135 28 148 22 C161 16 177 14 194 16 C206 18 216 23 221 31 C224 36 223 41 219 44 C215 47 209 47 204 45 L201 44 C198 43 194 44 191 47 C198 51 206 58 211 66 C214 71 207 76 202 72 C196 65 189 58 182 54 C179 62 176 69 171 75 C166 80 159 75 161 69 C163 62 165 55 165 49 C156 54 142 56 126 55 C109 54 95 51 82 53 C71 55 58 63 46 74 C41 78 33 74 36 68 C43 60 51 53 58 48 C48 49 38 55 29 61 C24 65 17 59 21 54 C24 51 27 48 31 45 C25 48 20 51 16 54 C11 58 6 52 11 48 Z"/>
-    </svg>
+    <img class="fap-cheetah-img" src="static/cheetah.png" alt="FastAsiaPanel" />
     <div class="fap-cheetah-bar"><div class="fap-cheetah-bar-fill"></div></div>
     <div class="fap-cheetah-label">Loading</div>
   `;
