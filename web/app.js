@@ -3611,7 +3611,7 @@ setTimeout(function () {
 }, 250);
 
 // === FAP_RELEASE_NOTIFIER_START ===
-var FAP_CURRENT_VERSION = '1.1.26';
+var FAP_CURRENT_VERSION = (window.__FAP_VERSION || '');
 var FAP_GITHUB_REPO = 'VahidDashtbani/fastasiapanel';
 
 function fapNormalizeVersion(v) {
@@ -3635,7 +3635,7 @@ async function fapTriggerSelfUpdate() {
   var btn = document.getElementById('fapUpdateNowBtn');
   var statusEl = document.getElementById('fapUpdateStatusText');
   if (btn) btn.disabled = true;
-  if (statusEl) statusEl.textContent = 'در حال اجرای آپدیت...';
+  if (statusEl) statusEl.textContent = 'Running update...';
 
   try {
     if (typeof fapCallAPI === 'function') {
@@ -3644,7 +3644,7 @@ async function fapTriggerSelfUpdate() {
       var res = await fetch('api/update', { method: 'POST', credentials: 'same-origin' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
     }
-    if (statusEl) statusEl.textContent = 'آپدیت انجام شد؛ در حال بارگذاری مجدد...';
+    if (statusEl) statusEl.textContent = 'Update complete. Reloading panel...';
     setTimeout(function () { window.location.reload(); }, 2500);
   } catch (err) {
     if (statusEl) statusEl.textContent = 'Auto-update failed: ' + (err && err.message ? err.message : err) + '. Run update.sh on the server to update manually.';
@@ -3663,17 +3663,17 @@ function fapShowReleaseBanner(rel) {
     'position:fixed;bottom:16px;left:16px;right:16px;z-index:10050;max-width:760px;margin:0 auto;' +
     'background:#0f172a;color:#f8fafc;border:1px solid #22c55e;border-radius:12px;' +
     'padding:12px 16px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;' +
-    'box-shadow:0 12px 32px rgba(0,0,0,0.45);direction:rtl;font-family:inherit;';
+    'box-shadow:0 12px 32px rgba(0,0,0,0.45);direction:ltr;font-family:inherit;';
 
   bar.innerHTML =
     '<div style="display:flex;flex-direction:column;gap:4px;">' +
-      '<strong style="color:#4ade80;">نسخه جدید ' + rel.tag_name + ' منتشر شد!</strong>' +
+      '<strong style="color:#4ade80;">New release ' + rel.tag_name + ' is available!</strong>' +
       '<span id="fapUpdateStatusText" style="font-size:13px;color:#cbd5e1;">Outdated version: you are running v' + FAP_CURRENT_VERSION + '. A newer release is available — update to get the latest features and security fixes.</span>' +
     '</div>' +
     '<div style="display:flex;align-items:center;gap:8px;">' +
-      '<button type="button" id="fapUpdateNowBtn" style="background:#16a34a;color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:600;">آپدیت خودکار</button>' +
-      (rel.html_url ? '<a href="' + rel.html_url + '" target="_blank" rel="noopener" style="color:#93c5fd;font-size:13px;text-decoration:none;">مشاهده ریلیز</a>' : '') +
-      '<button type="button" id="fapDismissUpdateBtn" style="background:transparent;color:#94a3b8;border:1px solid #334155;border-radius:8px;padding:6px 10px;cursor:pointer;">بستن</button>' +
+      '<button type="button" id="fapUpdateNowBtn" style="background:#16a34a;color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:600;">Update Now</button>' +
+      (rel.html_url ? '<a href="' + rel.html_url + '" target="_blank" rel="noopener" style="color:#93c5fd;font-size:13px;text-decoration:none;">View Release</a>' : '') +
+      '<button type="button" id="fapDismissUpdateBtn" style="background:transparent;color:#94a3b8;border:1px solid #334155;border-radius:8px;padding:6px 10px;cursor:pointer;">Dismiss</button>' +
     '</div>';
 
   document.body.appendChild(bar);
