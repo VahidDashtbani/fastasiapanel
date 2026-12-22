@@ -5005,3 +5005,125 @@ function fapMakeScannableQR(text, sizePx) {
     mountSelfHealInInboundForm();
   });
 })();
+
+
+/* === FASTASIAPANEL_NODE_SYNC_CARD === */
+(function () {
+  if (window.__fapNodeSyncCardInit) return;
+  window.__fapNodeSyncCardInit = true;
+
+  function findNodesContainer() {
+    const headings = Array.from(document.querySelectorAll("h1, h2, h3, .page-title, .section-title"));
+    const targetHeading = headings.find((el) => /nodes\s*&\s*api|nodes\s+and\s+api/i.test((el.textContent || "").trim()));
+    if (!targetHeading) return null;
+    return targetHeading.closest("section, .view, .page, .tab-pane, .content, main") || targetHeading.parentElement;
+  }
+
+  function renderCard(container) {
+    if (!container || document.getElementById("fap-node-sync-card")) return;
+
+    const card = document.createElement("div");
+    card.id = "fap-node-sync-card";
+    card.style.cssText = [
+      "margin: 12px 0 18px 0",
+      "padding: 14px 16px",
+      "border-radius: 12px",
+      "border: 1px solid rgba(255,255,255,0.10)",
+      "background: rgba(255,255,255,0.03)",
+      "display: flex",
+      "flex-wrap: wrap",
+      "align-items: center",
+      "justify-content: space-between",
+      "gap: 12px"
+    ].join(";");
+
+    card.innerHTML = `
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;">
+        <div style="font-weight:700;font-size:14px;">Node Sync Status</div>
+        <span id="fap-nodes-online" style="padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(16,185,129,0.15);color:#10b981;">Online: -</span>
+        <span id="fap-nodes-offline" style="padding:3px 10px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(239,68,68,0.15);color:#ef4444;">Offline: -</span>
+        <span id="fap-nodes-updated" style="font-size:12px;opacity:0.7;">Not checked yet</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button id="fap-nodes-refresh-btn" type="button" style="padding:7px 12px;border-radius:8px;border:1px solid rgba(255,255,255,0.14);background:transparent;color:inherit;font-size:12px;font-weight:600;cursor:pointer;">Refresh</button>
+        <button id="fap-nodes-sync-all-btn" type="button" style="padding:7px 14px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:12px;font-weight:700;cursor:pointer;">Sync All</button>
+      </div>
+    `;
+
+    const heading = container.querySelector("h1, h2, h3, .page-title, .section-title");
+    if (heading && heading.parentElement === container) {
+      heading.insertAdjacentElement("afterend", card);
+    } else {
+      container.prepend(card);
+    }
+
+    const onlineEl = card.querySelector("#fap-nodes-online");
+    const offlineEl = card.querySelector("#fap-nodes-offline");
+    const updatedEl = card.querySelector("#fap-nodes-updated");
+    const refreshBtn = card.querySelector("#fap-nodes-refresh-btn");
+    const syncAllBtn = card.querySelector("#fap-nodes-sync-all-btn");
+
+    async function fetchStatus() {
+      try {
+        const res = await fetch("api/nodes", { credentials: "same-origin" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const nodes = Array.isArray(data) ? data : (Array.isArray(data.nodes) ? data.nodes : (Array.isArray(data.data) ? data.data : []));
+        let online = 0, offline = 0;
+        nodes.forEach((n) => {
+          const isUp = n.online === true || n.status === "online" || n.status === "up" || n.healthy === true || n.enabled === true && !n.error;
+          if (isUp) online++; else offline++;
+        });
+        onlineEl.textContent = "Online: " + online;
+        offlineEl.textContent = "Offline: " + offline;
+        updatedEl.textContent = "Updated " + new Date().toLocaleTimeString();
+      } catch (err) {
+        updatedEl.textContent = "Status error: " + (err.message || "failed");
+      }
+    }
+
+    async function syncAll() {
+      syncAllBtn.disabled = true;
+      const oldText = syncAllBtn.textContent;
+      syncAllBtn.textContent = "Syncing...";
+      try {
+        let res = await fetch("api/nodes/sync", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "sync_all" })
+        });
+        if (!res.ok && res.status === 404) {
+          res = await fetch("api/nodes/sync-all", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: "{}"
+          });
+        }
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        updatedEl.textContent = "Sync All triggered at " + new Date().toLocaleTimeString();
+        setTimeout(fetchStatus, 800);
+      } catch (err) {
+        updatedEl.textContent = "Sync failed: " + (err.message || "error");
+      } finally {
+        syncAllBtn.disabled = false;
+        syncAllBtn.textContent = oldText;
+      }
+    }
+
+    refreshBtn.addEventListener("click", fetchStatus);
+    syncAllBtn.addEventListener("click", syncAll);
+    fetchStatus();
+  }
+
+  function tryMount() {
+    const container = findNodesContainer();
+    if (container) renderCard(container);
+  }
+
+  document.addEventListener("DOMContentLoaded", tryMount);
+  const obs = new MutationObserver(() => tryMount());
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+  setTimeout(tryMount, 500);
+})();
