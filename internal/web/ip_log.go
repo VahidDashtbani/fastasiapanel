@@ -23,6 +23,14 @@ var (
 	fapLogIPv4Re = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
 )
 
+func normalizeClientIP(raw string) string {
+	ip := strings.TrimSpace(raw)
+	ip = strings.Trim(ip, "[]")
+	ip = strings.TrimPrefix(ip, "::ffff:")
+	ip = strings.TrimPrefix(ip, "::FFFF:")
+	return ip
+}
+
 func openXrayAccessLog() (*os.File, string, error) {
 	candidates := []string{
 		"data/xray-access.log",
@@ -61,7 +69,7 @@ func (a *App) handleClientIPLog(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
-	// Read only the last 5MB so even a 63MB+ log file responds instantly
+	// Read only the last 5MB for fast response
 	const maxTailBytes int64 = 5 * 1024 * 1024
 	if st, err := f.Stat(); err == nil && st.Size() > maxTailBytes {
 		_, _ = f.Seek(-maxTailBytes, io.SeekEnd)
@@ -83,11 +91,11 @@ func (a *App) handleClientIPLog(w http.ResponseWriter, r *http.Request) {
 
 		ip := ""
 		if m := fapLogFromRe.FindStringSubmatch(line); len(m) > 1 {
-			ip = strings.Trim(m[1], "[]")
+			ip = normalizeClientIP(m[1])
 		} else if m := fapLogIPv4Re.FindStringSubmatch(line); len(m) > 1 {
-			ip = m[1]
+			ip = normalizeClientIP(m[1])
 		}
-		if ip == "" || ip == "127.0.0.1" {
+		if ip == "" || ip == "127.0.0.1" || ip == "::1" {
 			continue
 		}
 
@@ -96,9 +104,10 @@ func (a *App) handleClientIPLog(w http.ResponseWriter, r *http.Request) {
 			ts = tm[1]
 		}
 
+		// Deduplicate strictly by normalized IP: update last_seen and count in-place
 		if e, ok := seen[ip]; ok {
 			e.Count++
-			if ts != "" && ts > e.LastSeen {
+			if ts != "" && ts >= e.LastSeen {
 				e.LastSeen = ts
 			}
 		} else {
@@ -114,6 +123,7 @@ func (a *App) handleClientIPLog(w http.ResponseWriter, r *http.Request) {
 	for _, e := range seen {
 		ips = append(ips, *e)
 	}
+	// Sort so the most recently reconnected IP is always on top
 	sort.Slice(ips, func(i, j int) bool {
 		if ips[i].LastSeen != ips[j].LastSeen {
 			return ips[i].LastSeen > ips[j].LastSeen
