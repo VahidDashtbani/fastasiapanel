@@ -261,6 +261,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET "+b+"/api/status", a.protect("system:read", a.status))
 	mux.HandleFunc("GET "+b+"/api/reality/keys", req(a.realityKeys))
 	mux.HandleFunc("GET "+b+"/api/settings", req(a.getSettings))
+	mux.HandleFunc("GET "+b+"/api/clients/ip-log", req(a.handleClientIPLog))
 	mux.HandleFunc("POST "+b+"/api/settings", req(a.saveSettings))
 	mux.HandleFunc("POST "+b+"/api/telegram/test", req(a.testTelegramBot))
 	mux.HandleFunc("GET "+b+"/api/selfheal", a.protect("system:read", a.getSelfHeal))
