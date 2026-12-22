@@ -5421,11 +5421,35 @@ function fapMakeScannableQR(text, sizePx) {
     title.textContent = "IP Log — " + email;
     body.innerHTML = '<div class="fap-iplog-empty">Loading IP logs...</div>';
 
-    var candidates = [
-      "/api/logs?kind=access&lines=1500&q=" + encodeURIComponent(email),
-      "/api/logs?type=access&lines=1500&q=" + encodeURIComponent(email),
-      "/api/logs?lines=1500"
-    ];
+    fetch("/api/clients/ip-log?email=" + encodeURIComponent(email), { credentials: "same-origin" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      })
+      .then(function (data) {
+        var items = (data && Array.isArray(data.ips)) ? data.ips : [];
+        if (!items.length) {
+          body.innerHTML = '<div class="fap-iplog-empty">No IP entries found for <strong>' + email + '</strong> in <code>data/xray-access.log</code>.</div>';
+          return;
+        }
+        body.innerHTML = items.map(function (it) {
+          return '<div class="fap-iplog-row">' +
+            '<div>' +
+              '<div class="fap-iplog-ip">' + it.ip + '</div>' +
+              '<div class="fap-iplog-meta">' + (it.last_seen ? ('Last seen: ' + it.last_seen) : 'Recent connection') + '</div>' +
+            '</div>' +
+            '<div style="display:flex;align-items:center;gap:6px;">' +
+              '<span class="fap-iplog-badge">' + it.count + 'x</span>' +
+              '<button type="button" class="fap-iplog-ctrl" data-fap-copy-ip="' + it.ip + '">Copy</button>' +
+            '</div>' +
+          '</div>';
+        }).join("");
+      })
+      .catch(function (err) {
+        body.innerHTML = '<div class="fap-iplog-empty">Failed to load IP log: ' + String(err.message || err) + '</div>';
+      });
+    return;
+    var candidates = [];
 
     function tryNext(idx) {
       if (idx >= candidates.length) {
