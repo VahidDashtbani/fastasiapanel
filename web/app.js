@@ -5421,7 +5421,8 @@ function fapMakeScannableQR(text, sizePx) {
     title.textContent = "IP Log — " + email;
     body.innerHTML = '<div class="fap-iplog-empty">Loading IP logs...</div>';
 
-    fetch("/api/clients/ip-log?email=" + encodeURIComponent(email), { credentials: "same-origin" })
+    var fapBase = (window.location.pathname || "").replace(/\/(dashboard|inbounds|clients|outbounds|routing|quotas|nodes|logs|settings)\/?$/, "");
+    fetch(fapBase + "/api/clients/ip-log?email=" + encodeURIComponent(email), { credentials: "same-origin" })
       .then(function (r) {
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
