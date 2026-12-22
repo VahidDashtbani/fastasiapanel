@@ -895,6 +895,181 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
       }
     })();
   </script>
+<style>
+  .fap-smart-wrap { max-width: 520px; margin: 18px auto 0; padding: 0 12px; font-family: inherit; }
+  .fap-smart-card {
+    background: rgba(15, 23, 42, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 16px;
+    padding: 16px;
+    margin-bottom: 14px;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .fap-donut-row { display: flex; align-items: center; gap: 18px; }
+  .fap-donut-box { position: relative; width: 108px; height: 108px; flex-shrink: 0; }
+  .fap-donut-box svg { width: 108px; height: 108px; transform: rotate(-90deg); }
+  .fap-donut-center {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+  }
+  .fap-donut-pct { font-size: 20px; font-weight: 800; color: #f8fafc; line-height: 1.1; }
+  .fap-donut-sub { font-size: 10px; text-transform: uppercase; letter-spacing: 0.6px; color: #94a3b8; margin-top: 2px; }
+  .fap-donut-meta { flex: 1; font-size: 13px; color: #cbd5e1; line-height: 1.7; }
+  .fap-donut-meta strong { color: #f8fafc; }
+  .fap-apps-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .fap-apps-title { font-size: 14px; font-weight: 700; color: #f8fafc; }
+  .fap-os-pill {
+    font-size: 11px; font-weight: 600; padding: 3px 9px; border-radius: 999px;
+    background: rgba(56, 189, 248, 0.15); color: #38bdf8;
+  }
+  .fap-apps-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  @media (max-width: 420px) { .fap-apps-grid { grid-template-columns: 1fr; } }
+  .fap-app-btn {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 12px; border-radius: 12px; text-decoration: none;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    color: #f8fafc; font-size: 13px; font-weight: 600;
+    transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
+  }
+  .fap-app-btn:hover { transform: translateY(-1px); background: rgba(255, 255, 255, 0.08); border-color: rgba(56, 189, 248, 0.45); }
+  .fap-app-btn.recommended { border-color: rgba(34, 197, 94, 0.55); background: rgba(34, 197, 94, 0.10); }
+  .fap-app-tag { font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: rgba(255,255,255,0.08); color: #cbd5e1; }
+  .fap-app-btn.recommended .fap-app-tag { background: rgba(34,197,94,0.22); color: #4ade80; }
+</style>
+<script>
+/* === FAP_SMART_SUB_ENHANCER === */
+(function () {
+  function detectOS() {
+    var ua = navigator.userAgent || "";
+    if (/android/i.test(ua)) return "Android";
+    if (/iPad|iPhone|iPod/.test(ua)) return "iOS";
+    if (/Windows/i.test(ua)) return "Windows";
+    if (/Macintosh|Mac OS X/i.test(ua)) return "macOS";
+    if (/Linux/i.test(ua)) return "Linux";
+    return "All Devices";
+  }
+
+  function parseBytes(str) {
+    var m = String(str || "").match(/([\d.]+)\s*(B|KB|MB|GB|TB)/i);
+    if (!m) return 0;
+    var val = parseFloat(m[1]) || 0;
+    var u = m[2].toUpperCase();
+    var mult = { B: 1, KB: 1024, MB: 1048576, GB: 1073741824, TB: 1099511627776 };
+    return val * (mult[u] || 1);
+  }
+
+  function fmtBytes(b) {
+    if (!b || b <= 0) return "0 B";
+    var units = ["B", "KB", "MB", "GB", "TB"];
+    var i = Math.min(Math.floor(Math.log(b) / Math.log(1024)), units.length - 1);
+    return (b / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 2) + " " + units[i];
+  }
+
+  function safeB64(str) {
+    try { return btoa(unescape(encodeURIComponent(str))); } catch (e) { return btoa(str); }
+  }
+
+  function getSubUrl() {
+    return window.location.href.split("#")[0];
+  }
+
+  function init() {
+    if (document.getElementById("fap-smart-sub-wrap")) return;
+
+    var subUrl = getSubUrl();
+    var encUrl = encodeURIComponent(subUrl);
+    var b64Url = safeB64(subUrl);
+    var os = detectOS();
+
+    // Parse traffic stats from page text if available
+    var bodyText = document.body.innerText || "";
+    var ratioMatch = bodyText.match(/([\d.]+\s*(?:B|KB|MB|GB|TB))\s*(?:\/|of)\s*([\d.]+\s*(?:B|KB|MB|GB|TB))/i);
+    var usedB = 0, totalB = 0, hasQuota = false;
+    if (ratioMatch) {
+      usedB = parseBytes(ratioMatch[1]);
+      totalB = parseBytes(ratioMatch[2]);
+      hasQuota = totalB > 0;
+    }
+    var pct = hasQuota ? Math.min(100, Math.max(0, Math.round((usedB / totalB) * 100))) : 0;
+    var r = 46;
+    var c = 2 * Math.PI * r;
+    var offset = c - (pct / 100) * c;
+    var ringColor = pct >= 90 ? "#ef4444" : (pct >= 70 ? "#f59e0b" : "#22c55e");
+
+    var apps = [
+      { name: "FastAsian", os: ["Android"], href: "fastasian://import/" + encUrl, tag: "Android" },
+      { name: "v2rayNG", os: ["Android"], href: "v2rayng://install-sub?url=" + encUrl, tag: "Android" },
+      { name: "v2rayN", os: ["Windows"], href: "v2rayn://install-sub?url=" + encUrl, tag: "Windows" },
+      { name: "V2Box", os: ["iOS", "Android"], href: "v2box://install-sub?url=" + encUrl, tag: "iOS/Android" },
+      { name: "Hiddify", os: ["Android", "iOS", "Windows", "macOS", "Linux"], href: "hiddify://install-sub?url=" + encUrl, tag: "All OS" },
+      { name: "Streisand", os: ["iOS"], href: "streisand://import/" + subUrl, tag: "iOS" },
+      { name: "Shadowrocket", os: ["iOS"], href: "sub://" + b64Url, tag: "iOS" },
+      { name: "Karing", os: ["Android", "iOS", "Windows", "macOS"], href: "karing://install-config?url=" + encUrl, tag: "All OS" }
+    ];
+
+    // Sort recommended OS apps first
+    apps.sort(function (a, b) {
+      var aMatch = a.os.indexOf(os) !== -1 ? 1 : 0;
+      var bMatch = b.os.indexOf(os) !== -1 ? 1 : 0;
+      return bMatch - aMatch;
+    });
+
+    var wrap = document.createElement("div");
+    wrap.id = "fap-smart-sub-wrap";
+    wrap.className = "fap-smart-wrap";
+
+    var donutHtml = hasQuota ? (
+      '<div class="fap-smart-card">' +
+        '<div class="fap-donut-row">' +
+          '<div class="fap-donut-box">' +
+            '<svg viewBox="0 0 108 108">' +
+              '<circle cx="54" cy="54" r="' + r + '" fill="none" stroke="rgba(255,255,255,0.10)" stroke-width="10"/>' +
+              '<circle cx="54" cy="54" r="' + r + '" fill="none" stroke="' + ringColor + '" stroke-width="10" stroke-linecap="round" stroke-dasharray="' + c.toFixed(2) + '" stroke-dashoffset="' + offset.toFixed(2) + '"/>' +
+            '</svg>' +
+            '<div class="fap-donut-center">' +
+              '<div class="fap-donut-pct">' + pct + '%</div>' +
+              '<div class="fap-donut-sub">Used</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="fap-donut-meta">' +
+            '<div>Used: <strong>' + fmtBytes(usedB) + '</strong></div>' +
+            '<div>Total: <strong>' + fmtBytes(totalB) + '</strong></div>' +
+            '<div>Remaining: <strong style="color:' + ringColor + ';">' + fmtBytes(Math.max(0, totalB - usedB)) + '</strong></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    ) : '';
+
+    var btnsHtml = apps.map(function (a) {
+      var rec = a.os.indexOf(os) !== -1;
+      return '<a class="fap-app-btn' + (rec ? ' recommended' : '') + '" href="' + a.href + '">' +
+               '<span>' + a.name + '</span>' +
+               '<span class="fap-app-tag">' + (rec ? 'Best · ' + a.tag : a.tag) + '</span>' +
+             '</a>';
+    }).join("");
+
+    wrap.innerHTML =
+      donutHtml +
+      '<div class="fap-smart-card">' +
+        '<div class="fap-apps-head">' +
+          '<div class="fap-apps-title">Open in App</div>' +
+          '<span class="fap-os-pill">' + os + '</span>' +
+        '</div>' +
+        '<div class="fap-apps-grid">' + btnsHtml + '</div>' +
+      '</div>';
+
+    document.body.appendChild(wrap);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();
+</script>
 </body>
 </html>`))
 
