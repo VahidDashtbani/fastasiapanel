@@ -3654,7 +3654,7 @@ async function fapTriggerSelfUpdate() {
 
 function fapShowReleaseBanner(rel) {
   if (!rel || !rel.tag_name) return;
-  if (!fapIsNewerVersion(rel.tag_name, FAP_CURRENT_VERSION)) return;
+  if (!FAP_CURRENT_VERSION || !fapIsNewerVersion(rel.tag_name, FAP_CURRENT_VERSION)) return;
   if (document.getElementById('fapReleaseUpdateBanner')) return;
 
   var bar = document.createElement('div');
