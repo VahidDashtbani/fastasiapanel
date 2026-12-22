@@ -1,3 +1,30 @@
+
+/* FAP_CSRF_FETCH_INTERCEPTOR */
+(function () {
+  function getCookie(name) {
+    var m = document.cookie.match(new RegExp('(?:^|; )' + name.replace(/([.$?*|{}()\[\]\\/+^])/g, '\\$1') + '=([^;]*)'));
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+  var origFetch = window.fetch;
+  if (typeof origFetch === 'function') {
+    window.fetch = function (input, init) {
+      init = init ? Object.assign({}, init) : {};
+      var method = (init.method || (input && input.method) || 'GET').toUpperCase();
+      if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+        var csrf = getCookie('fap_csrf');
+        if (csrf) {
+          var headers = new Headers(init.headers || (input && input.headers) || {});
+          if (!headers.has('X-CSRF-Token')) {
+            headers.set('X-CSRF-Token', csrf);
+          }
+          init.headers = headers;
+        }
+      }
+      return origFetch.call(this, input, init);
+    };
+  }
+})();
+
 (function () {
   'use strict';
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,6 +128,12 @@ func (m *Manager) pushToNode(node Node, ev Event) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if node.APIKey != "" {
+		ts := time.Now().Unix()
+		sig := SignPayload(node.APIKey, ts, body)
+		req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
+		req.Header.Set(HeaderSignature, sig)
+	}
 	if node.APIKey != "" {
 		req.Header.Set("X-API-Key", node.APIKey)
 		req.Header.Set("Authorization", "Bearer "+node.APIKey)

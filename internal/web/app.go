@@ -607,6 +607,13 @@ func (a *App) asset(name, ctype string) http.HandlerFunc {
 }
 
 func (a *App) login(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if ok, wait := globalLoginLimiter.Allow(ip); !ok {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": fmt.Sprintf("too many attempts, retry in %ds", int(wait.Seconds())+1)})
+		return
+	}
 	if !auth.SameOrigin(r) {
 		fail(w, http.StatusForbidden, "cross-origin request blocked")
 		return
@@ -2495,12 +2502,65 @@ func (a *App) broadcastNodeSync(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	rawBody, err := io.ReadAll(io.LimitReader(r.Body, 2<<20))
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "failed to read body"})
+		return
+	}
+
+	secret := strings.TrimSpace(r.Header.Get("X-API-Key"))
+	if secret == "" {
+		if authHdr := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(authHdr), "bearer ") {
+			secret = strings.TrimSpace(authHdr[7:])
+		}
+	}
+	if err := nodesync.VerifyRequest(secret, r.Header.Get(nodesync.HeaderTimestamp), r.Header.Get(nodesync.HeaderSignature), rawBody); err != nil {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "sync auth failed: " + err.Error()})
+		return
+	}
+
 	var ev nodesync.Event
-	if err := json.NewDecoder(r.Body).Decode(&ev); err != nil {
+	if err := json.Unmarshal(rawBody, &ev); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
 		return
 	}
-	// Here the node applies ev.Action (upsert_client, ban_client, delete_client, sync_inbound) to its local DB & Xray.
+	// Verified & fresh event. Apply ev.Action to local DB & Xray here.
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "action": ev.Action})
+}
+
+var globalLoginLimiter = auth.NewLoginLimiter(5, 5*time.Minute, 15*time.Minute)
+
+func clientIP(r *http.Request) string {
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		return strings.TrimSpace(strings.Split(xff, ",")[0])
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		return xri
+	}
+	host := r.RemoteAddr
+	if idx := strings.LastIndex(host, ":"); idx != -1 {
+		host = host[:idx]
+	}
+	return strings.Trim(host, "[]")
+}
+
+// hotAddClient attempts to add a single client via Xray HandlerService API (no downtime).
+// If hot-add fails (e.g. Xray API port down or unsupported protocol), it falls back to full Restart().
+func (a *App) hotAddClient(u xray.HotUser) error {
+	if err := a.xr.AddUser("", u); err == nil {
+		return nil
+	}
+	return a.xr.Restart()
+}
+
+// hotRemoveClient attempts to remove a single client via Xray HandlerService API (no downtime).
+// If hot-remove fails, it falls back to full Restart().
+func (a *App) hotRemoveClient(inboundTag, email string) error {
+	if err := a.xr.RemoveUser("", inboundTag, email); err == nil {
+		return nil
+	}
+	return a.xr.Restart()
 }

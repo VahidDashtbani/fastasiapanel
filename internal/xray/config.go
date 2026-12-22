@@ -35,7 +35,7 @@ func BuildConfig(st store.State) ([]byte, error) {
 		"stats": map[string]any{},
 		"api": map[string]any{
 			"tag":      "api",
-			"services": []string{"StatsService"},
+			"services": []string{"StatsService", "HandlerService"},
 		},
 		"policy": map[string]any{
 			"levels": map[string]any{
