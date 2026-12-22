@@ -25,7 +25,14 @@ var (
 
 func normalizeClientIP(raw string) string {
 	ip := strings.TrimSpace(raw)
-	ip = strings.Trim(ip, "[]")
+	if strings.HasPrefix(ip, "[") {
+		if idx := strings.Index(ip, "]"); idx != -1 {
+			ip = ip[1:idx]
+		}
+	} else if strings.Count(ip, ":") == 1 {
+		// Strip IPv4 :port
+		ip = strings.SplitN(ip, ":", 2)[0]
+	}
 	ip = strings.TrimPrefix(ip, "::ffff:")
 	ip = strings.TrimPrefix(ip, "::FFFF:")
 	return ip

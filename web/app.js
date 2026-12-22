@@ -5428,7 +5428,33 @@ function fapMakeScannableQR(text, sizePx) {
         return r.json();
       })
       .then(function (data) {
-        var items = (data && Array.isArray(data.ips)) ? data.ips : [];
+        var rawItems = (data && Array.isArray(data.ips)) ? data.ips : [];
+        var ipMap = {};
+        for (var i = 0; i < rawItems.length; i++) {
+          var row = rawItems[i];
+          var cleanIp = String(row.ip || "").trim().replace(/^::ffff:/i, "");
+          if (cleanIp.charAt(0) === "[") {
+            var endB = cleanIp.indexOf("]");
+            if (endB !== -1) cleanIp = cleanIp.slice(1, endB);
+          } else if (cleanIp.indexOf(":") !== -1 && cleanIp.indexOf(":") === cleanIp.lastIndexOf(":")) {
+            cleanIp = cleanIp.split(":")[0];
+          }
+          if (!cleanIp || cleanIp === "127.0.0.1" || cleanIp === "::1") continue;
+          var ts = row.last_seen || "";
+          var cnt = Number(row.count || 1);
+          if (!ipMap[cleanIp]) {
+            ipMap[cleanIp] = { ip: cleanIp, count: cnt, last_seen: ts };
+          } else {
+            ipMap[cleanIp].count += cnt;
+            if (ts && (!ipMap[cleanIp].last_seen || ts > ipMap[cleanIp].last_seen)) {
+              ipMap[cleanIp].last_seen = ts;
+            }
+          }
+        }
+        var items = Object.keys(ipMap).map(function (k) { return ipMap[k]; })
+          .sort(function (a, b) {
+            return String(b.last_seen || "").localeCompare(String(a.last_seen || "")) || (b.count - a.count);
+          });
         if (!items.length) {
           body.innerHTML = '<div class="fap-iplog-empty">No IP entries found for <strong>' + email + '</strong> in <code>data/xray-access.log</code>.</div>';
           return;
