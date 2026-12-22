@@ -5144,7 +5144,7 @@ function fapMakeScannableQR(text, sizePx) {
       align-items: center;
       justify-content: center;
       gap: 10px;
-      background: rgba(8, 12, 20, 0.58);
+      background: rgba(8, 12, 20, 0.56);
       backdrop-filter: blur(4px);
       -webkit-backdrop-filter: blur(4px);
       opacity: 0;
@@ -5155,68 +5155,42 @@ function fapMakeScannableQR(text, sizePx) {
       opacity: 1;
       pointer-events: auto;
     }
-    .fap-cheetah-track {
-      position: relative;
-      width: 220px;
-      height: 76px;
-      overflow: hidden;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
     .fap-cheetah-svg {
-      width: 156px;
-      height: 72px;
-      animation: fapCheetahGallop 0.22s cubic-bezier(.4,0,.2,1) infinite alternate;
-      filter: drop-shadow(0 0 12px rgba(245, 158, 11, 0.45));
+      width: 150px;
+      height: 54px;
+      fill: #f8fafc;
+      filter: drop-shadow(0 0 10px rgba(248, 250, 252, 0.35));
+      animation: fapCheetahLeap 0.38s ease-in-out infinite alternate;
     }
-    .fap-c-front-a {
-      transform-origin: 106px 34px;
-      animation: fapStridA 0.22s ease-in-out infinite alternate;
+    .fap-cheetah-bar {
+      width: 150px;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
     }
-    .fap-c-front-b {
-      transform-origin: 100px 35px;
-      animation: fapStridB 0.22s ease-in-out infinite alternate;
-    }
-    .fap-c-back-a {
-      transform-origin: 48px 34px;
-      animation: fapStridB 0.22s ease-in-out infinite alternate;
-    }
-    .fap-c-back-b {
-      transform-origin: 42px 35px;
-      animation: fapStridA 0.22s ease-in-out infinite alternate;
-    }
-    .fap-speed-line {
-      position: absolute;
-      height: 2px;
-      border-radius: 99px;
-      background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.9), transparent);
-      animation: fapFastDash 0.26s linear infinite;
+    .fap-cheetah-bar-fill {
+      width: 45%;
+      height: 100%;
+      border-radius: 999px;
+      background: #22c55e;
+      animation: fapBarSlide 0.55s ease-in-out infinite;
     }
     .fap-cheetah-label {
-      font-size: 12px;
+      font-size: 11px;
       font-weight: 700;
-      letter-spacing: 1px;
+      letter-spacing: 1.2px;
       text-transform: uppercase;
-      color: #e2e8f0;
+      color: #cbd5e1;
       font-family: inherit;
     }
-    @keyframes fapCheetahGallop {
-      from { transform: translateY(3px) rotate(-1.5deg) scaleX(1.02); }
-      to   { transform: translateY(-4px) rotate(1.5deg) scaleX(0.98); }
+    @keyframes fapCheetahLeap {
+      from { transform: translateY(2px) rotate(-1.5deg); }
+      to   { transform: translateY(-4px) rotate(1.5deg); }
     }
-    @keyframes fapStridA {
-      from { transform: rotate(-34deg); }
-      to   { transform: rotate(28deg); }
-    }
-    @keyframes fapStridB {
-      from { transform: rotate(30deg); }
-      to   { transform: rotate(-32deg); }
-    }
-    @keyframes fapFastDash {
-      from { transform: translateX(220px); opacity: 0; }
-      25%  { opacity: 1; }
-      to   { transform: translateX(-220px); opacity: 0; }
+    @keyframes fapBarSlide {
+      0%   { transform: translateX(-100%); }
+      100% { transform: translateX(260%); }
     }
   `;
   document.head.appendChild(style);
@@ -5224,46 +5198,10 @@ function fapMakeScannableQR(text, sizePx) {
   var overlay = document.createElement("div");
   overlay.id = "fap-cheetah-overlay";
   overlay.innerHTML = `
-    <div class="fap-cheetah-track">
-      <div class="fap-speed-line" style="top:16px;width:64px;animation-delay:0s;"></div>
-      <div class="fap-speed-line" style="top:42px;width:52px;animation-delay:0.09s;"></div>
-      <div class="fap-speed-line" style="top:60px;width:78px;animation-delay:0.17s;"></div>
-      <svg class="fap-cheetah-svg" viewBox="0 0 160 76" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <!-- Long balancing tail -->
-        <path d="M40 31 C26 28, 16 20, 6 12" stroke="#d97706" stroke-width="5.5" stroke-linecap="round"/>
-        <path d="M40 31 C26 28, 16 20, 6 12" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"/>
-        <!-- Far legs (darker for depth) -->
-        <path class="fap-c-back-b" d="M42 35 L30 51 L19 61" stroke="#b45309" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <path class="fap-c-front-b" d="M100 35 L112 52 L123 61" stroke="#b45309" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-        <!-- Muscular torso, deep chest, strong shoulders & haunches -->
-        <path d="M36 33 C42 23, 58 21, 76 23 C92 25, 108 19, 121 20 C128 20.5, 134 16, 139 16 C144 16, 148 19, 149 23 C150 26, 146 28, 140 28 C134 28, 128 31, 120 35 C109 41, 95 43, 81 40 C66 37, 50 42, 40 39 C35 37.5, 34 35, 36 33 Z" fill="url(#fapCheetahGrad)"/>
-        <!-- Ear & jaw detail -->
-        <path d="M135 16 L137 11 L141 15.5" fill="#f59e0b"/>
-        <!-- Cheetah tear line & eye -->
-        <path d="M143 21 L145 26" stroke="#0f172a" stroke-width="1.3" stroke-linecap="round"/>
-        <circle cx="143" cy="20.5" r="1.4" fill="#0f172a"/>
-        <!-- Muscular spots -->
-        <circle cx="56" cy="29" r="2.2" fill="#1e293b"/>
-        <circle cx="66" cy="26" r="1.9" fill="#1e293b"/>
-        <circle cx="77" cy="30" r="2.3" fill="#1e293b"/>
-        <circle cx="88" cy="27" r="2.0" fill="#1e293b"/>
-        <circle cx="98" cy="31" r="2.2" fill="#1e293b"/>
-        <circle cx="109" cy="27" r="1.8" fill="#1e293b"/>
-        <circle cx="48" cy="34" r="1.8" fill="#1e293b"/>
-        <circle cx="69" cy="34" r="1.7" fill="#1e293b"/>
-        <circle cx="86" cy="35" r="1.9" fill="#1e293b"/>
-        <!-- Near legs (strong foreground) -->
-        <path class="fap-c-back-a" d="M48 34 L34 50 L22 61" stroke="#f59e0b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
-        <path class="fap-c-front-a" d="M106 34 L120 51 L132 61" stroke="#f59e0b" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <defs>
-          <linearGradient id="fapCheetahGrad" x1="36" y1="20" x2="149" y2="40" gradientUnits="userSpaceOnUse">
-            <stop stop-color="#d97706"/>
-            <stop offset="0.55" stop-color="#f59e0b"/>
-            <stop offset="1" stop-color="#fbbf24"/>
-          </linearGradient>
-        </defs>
-      </svg>
-    </div>
+    <svg class="fap-cheetah-svg" viewBox="0 0 260 90" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <path d="M18 52 C32 45 48 31 66 29 C76 28 84 32 95 33 C114 35 134 34 150 28 C162 23 176 20 192 22 C202 23 210 27 215 33 C218 36 220 40 218 43 C214 44 208 42 203 40 C197 38 190 40 185 45 C192 49 201 55 206 64 C208 68 205 71 201 69 C195 62 188 55 180 51 C178 59 175 66 170 72 C167 75 163 72 164 68 C167 60 169 52 168 46 C158 50 144 53 128 52 C110 51 96 48 82 50 C70 52 56 60 44 71 C40 74 35 71 37 66 C45 57 54 49 62 44 C50 45 38 51 28 58 C24 61 19 57 22 53 C28 47 36 41 44 37 C34 38 24 44 16 49 C12 52 9 47 13 44 C26 35 44 24 64 23 C78 22 88 27 100 28 C118 30 135 28 148 22 C161 16 177 14 194 16 C206 18 216 23 221 31 C224 36 223 41 219 44 C215 47 209 47 204 45 L201 44 C198 43 194 44 191 47 C198 51 206 58 211 66 C214 71 207 76 202 72 C196 65 189 58 182 54 C179 62 176 69 171 75 C166 80 159 75 161 69 C163 62 165 55 165 49 C156 54 142 56 126 55 C109 54 95 51 82 53 C71 55 58 63 46 74 C41 78 33 74 36 68 C43 60 51 53 58 48 C48 49 38 55 29 61 C24 65 17 59 21 54 C24 51 27 48 31 45 C25 48 20 51 16 54 C11 58 6 52 11 48 Z"/>
+    </svg>
+    <div class="fap-cheetah-bar"><div class="fap-cheetah-bar-fill"></div></div>
     <div class="fap-cheetah-label">Loading</div>
   `;
 
