@@ -235,7 +235,7 @@ if [[ "${NEW_BIN_READY}" -ne 1 ]]; then
   log_warn "Release asset unavailable; trying Go source build..."
   if command -v go >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
     if git clone --depth 1 --branch main "${REPO_URL}" "${WORK_DIR}/repo" >/dev/null 2>&1; then
-      if (cd "${WORK_DIR}/repo" && GOTOOLCHAIN=local go build --buildvcs=false -o "${WORK_DIR}/${APP_NAME}.new" ./cmd/panel 2>/dev/null); then
+      if (cd "${WORK_DIR}/repo" && GOTOOLCHAIN=local go build --buildvcs=false -ldflags "-X fastasiapanel/internal/web.BuildVersion=${INSTALLED_REL_TAG:-source-main}" -o "${WORK_DIR}/${APP_NAME}.new" ./cmd/panel 2>/dev/null); then
         chmod 755 "${WORK_DIR}/${APP_NAME}.new"
         NEW_BIN_READY=1
       fi
