@@ -196,7 +196,8 @@ func (a *App) secure(next http.Handler) http.Handler {
 		if strings.Contains(r.URL.Path, "/sub/") {
 			scriptSrc = "'self' 'unsafe-inline'"
 		}
-		h.Set("Content-Security-Policy", fmt.Sprintf("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src %s; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", scriptSrc))
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline'; connect-src 'self' https://api.github.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		_ = scriptSrc
 		if a.cfg.SecureCookies {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
