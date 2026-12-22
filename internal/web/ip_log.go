@@ -3,6 +3,7 @@ package web
 import (
 	"bufio"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"regexp"
@@ -22,6 +23,22 @@ var (
 	fapLogIPv4Re = regexp.MustCompile(`\b(\d{1,3}(?:\.\d{1,3}){3})\b`)
 )
 
+func openXrayAccessLog() (*os.File, string, error) {
+	candidates := []string{
+		"data/xray-access.log",
+		"/usr/local/fastasiapanel/data/xray-access.log",
+	}
+	var lastErr error
+	for _, p := range candidates {
+		f, err := os.Open(p)
+		if err == nil {
+			return f, p, nil
+		}
+		lastErr = err
+	}
+	return nil, candidates[0], lastErr
+}
+
 func (a *App) handleClientIPLog(w http.ResponseWriter, r *http.Request) {
 	email := strings.TrimSpace(r.URL.Query().Get("email"))
 	if email == "" {
@@ -31,8 +48,7 @@ func (a *App) handleClientIPLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	const logPath = "data/xray-access.log"
-	f, err := os.Open(logPath)
+	f, logPath, err := openXrayAccessLog()
 	if err != nil {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -45,14 +61,23 @@ func (a *App) handleClientIPLog(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 
+	// Read only the last 5MB so even a 63MB+ log file responds instantly
+	const maxTailBytes int64 = 5 * 1024 * 1024
+	if st, err := f.Stat(); err == nil && st.Size() > maxTailBytes {
+		_, _ = f.Seek(-maxTailBytes, io.SeekEnd)
+	}
+
 	seen := make(map[string]*clientIPLogEntry)
 	scanner := bufio.NewScanner(f)
-	// Increase buffer in case of very long lines
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
+	emailNeedle := "email: " + email
 	for scanner.Scan() {
 		line := scanner.Text()
-		if !strings.Contains(line, email) {
+		if strings.Contains(line, "[api -> api]") {
+			continue
+		}
+		if !strings.Contains(line, emailNeedle) && !strings.Contains(line, email) {
 			continue
 		}
 
@@ -62,7 +87,7 @@ func (a *App) handleClientIPLog(w http.ResponseWriter, r *http.Request) {
 		} else if m := fapLogIPv4Re.FindStringSubmatch(line); len(m) > 1 {
 			ip = m[1]
 		}
-		if ip == "" {
+		if ip == "" || ip == "127.0.0.1" {
 			continue
 		}
 
