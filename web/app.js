@@ -5128,7 +5128,6 @@ function fapMakeScannableQR(text, sizePx) {
   setTimeout(tryMount, 500);
 })();
 
-
 /* === FASTASIAPANEL_CHEETAH_LOADER === */
 (function () {
   if (window.__fapCheetahLoaderInit) return;
@@ -5144,13 +5143,13 @@ function fapMakeScannableQR(text, sizePx) {
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 14px;
-      background: rgba(9, 13, 22, 0.72);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
+      gap: 10px;
+      background: rgba(8, 12, 20, 0.58);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
       opacity: 0;
       pointer-events: none;
-      transition: opacity 0.18s ease;
+      transition: opacity 0.1s ease;
     }
     #fap-cheetah-overlay.active {
       opacity: 1;
@@ -5158,57 +5157,66 @@ function fapMakeScannableQR(text, sizePx) {
     }
     .fap-cheetah-track {
       position: relative;
-      width: 170px;
-      height: 68px;
+      width: 220px;
+      height: 76px;
       overflow: hidden;
       display: flex;
       align-items: center;
       justify-content: center;
     }
     .fap-cheetah-svg {
-      width: 118px;
-      height: 64px;
-      animation: fapCheetahBounce 0.34s ease-in-out infinite alternate;
-      filter: drop-shadow(0 0 10px rgba(59, 130, 246, 0.45));
+      width: 156px;
+      height: 72px;
+      animation: fapCheetahGallop 0.22s cubic-bezier(.4,0,.2,1) infinite alternate;
+      filter: drop-shadow(0 0 12px rgba(245, 158, 11, 0.45));
     }
-    .fap-leg-front {
-      transform-origin: 82px 34px;
-      animation: fapLegRunA 0.34s ease-in-out infinite alternate;
+    .fap-c-front-a {
+      transform-origin: 106px 34px;
+      animation: fapStridA 0.22s ease-in-out infinite alternate;
     }
-    .fap-leg-back {
-      transform-origin: 34px 34px;
-      animation: fapLegRunB 0.34s ease-in-out infinite alternate;
+    .fap-c-front-b {
+      transform-origin: 100px 35px;
+      animation: fapStridB 0.22s ease-in-out infinite alternate;
+    }
+    .fap-c-back-a {
+      transform-origin: 48px 34px;
+      animation: fapStridB 0.22s ease-in-out infinite alternate;
+    }
+    .fap-c-back-b {
+      transform-origin: 42px 35px;
+      animation: fapStridA 0.22s ease-in-out infinite alternate;
     }
     .fap-speed-line {
       position: absolute;
       height: 2px;
       border-radius: 99px;
-      background: linear-gradient(90deg, transparent, #38bdf8, transparent);
-      animation: fapSpeedDash 0.45s linear infinite;
+      background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.9), transparent);
+      animation: fapFastDash 0.26s linear infinite;
     }
     .fap-cheetah-label {
-      font-size: 13px;
-      font-weight: 600;
-      letter-spacing: 0.4px;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
       color: #e2e8f0;
       font-family: inherit;
     }
-    @keyframes fapCheetahBounce {
-      from { transform: translateY(2px) rotate(-1deg); }
-      to   { transform: translateY(-4px) rotate(1.5deg); }
+    @keyframes fapCheetahGallop {
+      from { transform: translateY(3px) rotate(-1.5deg) scaleX(1.02); }
+      to   { transform: translateY(-4px) rotate(1.5deg) scaleX(0.98); }
     }
-    @keyframes fapLegRunA {
-      from { transform: rotate(-28deg); }
+    @keyframes fapStridA {
+      from { transform: rotate(-34deg); }
       to   { transform: rotate(28deg); }
     }
-    @keyframes fapLegRunB {
-      from { transform: rotate(28deg); }
-      to   { transform: rotate(-28deg); }
+    @keyframes fapStridB {
+      from { transform: rotate(30deg); }
+      to   { transform: rotate(-32deg); }
     }
-    @keyframes fapSpeedDash {
-      from { transform: translateX(180px); opacity: 0; }
-      30%  { opacity: 0.9; }
-      to   { transform: translateX(-180px); opacity: 0; }
+    @keyframes fapFastDash {
+      from { transform: translateX(220px); opacity: 0; }
+      25%  { opacity: 1; }
+      to   { transform: translateX(-220px); opacity: 0; }
     }
   `;
   document.head.appendChild(style);
@@ -5217,30 +5225,46 @@ function fapMakeScannableQR(text, sizePx) {
   overlay.id = "fap-cheetah-overlay";
   overlay.innerHTML = `
     <div class="fap-cheetah-track">
-      <div class="fap-speed-line" style="top:18px;width:54px;animation-delay:0s;"></div>
-      <div class="fap-speed-line" style="top:38px;width:42px;animation-delay:0.15s;"></div>
-      <div class="fap-speed-line" style="top:54px;width:62px;animation-delay:0.28s;"></div>
-      <svg class="fap-cheetah-svg" viewBox="0 0 120 64" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <!-- Tail -->
-        <path d="M24 31 C14 27, 8 20, 4 14" stroke="#f59e0b" stroke-width="4" stroke-linecap="round"/>
-        <!-- Body -->
-        <path d="M26 32 C42 22, 68 21, 86 27 C92 29, 98 25, 102 22 C106 20, 111 22, 112 26 C113 29, 108 32, 102 32 C94 33, 86 38, 74 39 C58 41, 40 40, 26 32 Z" fill="#f59e0b"/>
-        <!-- Spots -->
-        <circle cx="44" cy="30" r="1.8" fill="#1e293b"/>
-        <circle cx="53" cy="27" r="1.6" fill="#1e293b"/>
-        <circle cx="62" cy="31" r="1.9" fill="#1e293b"/>
-        <circle cx="71" cy="28" r="1.5" fill="#1e293b"/>
-        <circle cx="38" cy="34" r="1.5" fill="#1e293b"/>
-        <!-- Ear & Eye -->
-        <path d="M101 21 L103 16 L106 20" fill="#f59e0b"/>
-        <circle cx="107" cy="25" r="1.3" fill="#0f172a"/>
-        <!-- Front Leg -->
-        <path class="fap-leg-front" d="M84 35 L95 52 L103 55" stroke="#f59e0b" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
-        <!-- Back Leg -->
-        <path class="fap-leg-back" d="M34 34 L22 50 L14 54" stroke="#d97706" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+      <div class="fap-speed-line" style="top:16px;width:64px;animation-delay:0s;"></div>
+      <div class="fap-speed-line" style="top:42px;width:52px;animation-delay:0.09s;"></div>
+      <div class="fap-speed-line" style="top:60px;width:78px;animation-delay:0.17s;"></div>
+      <svg class="fap-cheetah-svg" viewBox="0 0 160 76" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- Long balancing tail -->
+        <path d="M40 31 C26 28, 16 20, 6 12" stroke="#d97706" stroke-width="5.5" stroke-linecap="round"/>
+        <path d="M40 31 C26 28, 16 20, 6 12" stroke="#fbbf24" stroke-width="2.5" stroke-linecap="round"/>
+        <!-- Far legs (darker for depth) -->
+        <path class="fap-c-back-b" d="M42 35 L30 51 L19 61" stroke="#b45309" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path class="fap-c-front-b" d="M100 35 L112 52 L123 61" stroke="#b45309" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+        <!-- Muscular torso, deep chest, strong shoulders & haunches -->
+        <path d="M36 33 C42 23, 58 21, 76 23 C92 25, 108 19, 121 20 C128 20.5, 134 16, 139 16 C144 16, 148 19, 149 23 C150 26, 146 28, 140 28 C134 28, 128 31, 120 35 C109 41, 95 43, 81 40 C66 37, 50 42, 40 39 C35 37.5, 34 35, 36 33 Z" fill="url(#fapCheetahGrad)"/>
+        <!-- Ear & jaw detail -->
+        <path d="M135 16 L137 11 L141 15.5" fill="#f59e0b"/>
+        <!-- Cheetah tear line & eye -->
+        <path d="M143 21 L145 26" stroke="#0f172a" stroke-width="1.3" stroke-linecap="round"/>
+        <circle cx="143" cy="20.5" r="1.4" fill="#0f172a"/>
+        <!-- Muscular spots -->
+        <circle cx="56" cy="29" r="2.2" fill="#1e293b"/>
+        <circle cx="66" cy="26" r="1.9" fill="#1e293b"/>
+        <circle cx="77" cy="30" r="2.3" fill="#1e293b"/>
+        <circle cx="88" cy="27" r="2.0" fill="#1e293b"/>
+        <circle cx="98" cy="31" r="2.2" fill="#1e293b"/>
+        <circle cx="109" cy="27" r="1.8" fill="#1e293b"/>
+        <circle cx="48" cy="34" r="1.8" fill="#1e293b"/>
+        <circle cx="69" cy="34" r="1.7" fill="#1e293b"/>
+        <circle cx="86" cy="35" r="1.9" fill="#1e293b"/>
+        <!-- Near legs (strong foreground) -->
+        <path class="fap-c-back-a" d="M48 34 L34 50 L22 61" stroke="#f59e0b" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+        <path class="fap-c-front-a" d="M106 34 L120 51 L132 61" stroke="#f59e0b" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <defs>
+          <linearGradient id="fapCheetahGrad" x1="36" y1="20" x2="149" y2="40" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#d97706"/>
+            <stop offset="0.55" stop-color="#f59e0b"/>
+            <stop offset="1" stop-color="#fbbf24"/>
+          </linearGradient>
+        </defs>
       </svg>
     </div>
-    <div class="fap-cheetah-label">Loading...</div>
+    <div class="fap-cheetah-label">Loading</div>
   `;
 
   function mount() {
@@ -5260,7 +5284,7 @@ function fapMakeScannableQR(text, sizePx) {
     if (showTimer) clearTimeout(showTimer);
     showTimer = setTimeout(function () {
       overlay.classList.add("active");
-    }, 150);
+    }, 60);
   }
 
   function hideLoader() {
@@ -5274,7 +5298,6 @@ function fapMakeScannableQR(text, sizePx) {
   window.fapShowCheetahLoader = showLoader;
   window.fapHideCheetahLoader = hideLoader;
 
-  // Hook into fetch so slow section/API transitions automatically show the cheetah
   var origFetch = window.fetch;
   if (typeof origFetch === "function") {
     window.fetch = function () {
@@ -5282,7 +5305,7 @@ function fapMakeScannableQR(text, sizePx) {
       var skip = /traffic|poll|ping|heartbeat/i.test(url);
       if (!skip) {
         activeCount++;
-        if (activeCount === 1) showLoader("Loading...");
+        if (activeCount === 1) showLoader("Loading");
       }
       return origFetch.apply(this, arguments).finally(function () {
         if (!skip) {
@@ -5293,16 +5316,12 @@ function fapMakeScannableQR(text, sizePx) {
     };
   }
 
-  // Trigger briefly on navigation clicks for instant visual feedback
   document.addEventListener("click", function (e) {
-    var nav = e.target && e.target.closest ? e.target.closest("a, button, [data-tab], [data-view], .nav-item") : null;
+    var nav = e.target && e.target.closest ? e.target.closest("[data-tab], [data-view], .nav-item, nav a, .sidebar a, .sidebar button") : null;
     if (!nav) return;
-    var isNav = nav.matches("[data-tab], [data-view], .nav-item, nav a, .sidebar a, .sidebar button");
-    if (isNav) {
-      showLoader("Switching section...");
-      setTimeout(function () {
-        if (activeCount === 0) hideLoader();
-      }, 450);
-    }
+    showLoader("Loading");
+    setTimeout(function () {
+      if (activeCount === 0) hideLoader();
+    }, 180);
   });
 })();
