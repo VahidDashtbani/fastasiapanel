@@ -807,7 +807,7 @@
       if (gn) metaBits.push(gn);
 
       var expiryHtml = '<div class="cl-exp-line"><span class="tag ' + ex.cls + '">' + ex.text + '</span>' +
-        (metaBits.length ? ' <span class="tag soft" style="font-size:10.5px;">' + esc(metaBits.join(' · ')) + '</span>' : '') +
+        (metaBits.length ? ' <span class="tag soft" style="font-size:10.5px;">' + metaBits.join(' · ') + '</span>' : '') +
         '</div>';
 
       var subBtn = (c.sub_url && resolveClientSubUrl(c))
