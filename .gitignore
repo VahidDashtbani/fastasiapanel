@@ -8,3 +8,4 @@ config.json
 fastasiapanel
 *.deb
 dist/
+panel
