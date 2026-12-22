@@ -796,7 +796,12 @@
 
       var ex = expiryInfo(c);
       var metaBits = [];
-      if (c.limit_ip > 0) metaBits.push('IP:' + c.limit_ip);
+      if (c.email) {
+      var ipTitle = c.limit_ip > 0 ? ('IP Limit: ' + c.limit_ip + ' — View IP Log') : 'View IP Log';
+      metaBits.push('<button type="button" class="fap-ip-btn" data-fap-iplog-email="' + esc(c.email) + '" title="' + esc(ipTitle) + '">IP</button>');
+    } else if (c.limit_ip > 0) {
+      metaBits.push('IP:' + c.limit_ip);
+    }
       if (c.reset > 0) metaBits.push('R:' + c.reset + 'd');
       var gn = groupName(c.quota_group);
       if (gn) metaBits.push(gn);
@@ -5234,4 +5239,266 @@ function fapMakeScannableQR(text, sizePx) {
     if (!btn) return;
     showLoader(280);
   }, true);
+})();
+
+
+/* === FAP_CLIENT_IP_LOG_MODAL === */
+(function () {
+  if (window.__fapIpLogInit) return;
+  window.__fapIpLogInit = true;
+
+  var style = document.createElement("style");
+  style.textContent = `
+    .fap-ip-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 7px;
+      margin: 0 2px;
+      border-radius: 6px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(56, 189, 248, 0.12);
+      color: #38bdf8;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      cursor: pointer;
+      line-height: 1.5;
+      transition: background 0.12s ease, border-color 0.12s ease, transform 0.1s ease;
+    }
+    .fap-ip-btn:hover {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: rgba(56, 189, 248, 0.7);
+      transform: translateY(-1px);
+    }
+    #fap-iplog-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 99990;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+    }
+    #fap-iplog-backdrop.open { display: flex; }
+    .fap-iplog-modal {
+      width: 100%;
+      max-width: 520px;
+      max-height: 82vh;
+      display: flex;
+      flex-direction: column;
+      border-radius: 16px;
+      background: #0f172a;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      color: #e2e8f0;
+      overflow: hidden;
+    }
+    .fap-iplog-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 14px 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .fap-iplog-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: #f8fafc;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .fap-iplog-actions { display: flex; gap: 6px; flex-shrink: 0; }
+    .fap-iplog-ctrl {
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .fap-iplog-ctrl:hover { background: rgba(255, 255, 255, 0.12); }
+    .fap-iplog-body {
+      padding: 14px 16px;
+      overflow-y: auto;
+      font-size: 12.5px;
+      line-height: 1.6;
+    }
+    .fap-iplog-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 9px 11px;
+      margin-bottom: 7px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+    .fap-iplog-ip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-weight: 700;
+      color: #f8fafc;
+      font-size: 13px;
+    }
+    .fap-iplog-meta {
+      font-size: 11px;
+      color: #94a3b8;
+    }
+    .fap-iplog-badge {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.16);
+      color: #4ade80;
+    }
+    .fap-iplog-empty {
+      text-align: center;
+      padding: 26px 12px;
+      color: #94a3b8;
+      font-size: 12.5px;
+    }
+  `;
+  document.head.appendChild(style);
+
+  var backdrop = document.createElement("div");
+  backdrop.id = "fap-iplog-backdrop";
+  backdrop.innerHTML =
+    '<div class="fap-iplog-modal" role="dialog" aria-modal="true">' +
+      '<div class="fap-iplog-head">' +
+        '<div class="fap-iplog-title" id="fap-iplog-title">IP Log</div>' +
+        '<div class="fap-iplog-actions">' +
+          '<button type="button" class="fap-iplog-ctrl" id="fap-iplog-refresh">Refresh</button>' +
+          '<button type="button" class="fap-iplog-ctrl" id="fap-iplog-close">Close</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="fap-iplog-body" id="fap-iplog-body"></div>' +
+    '</div>';
+
+  function mount() {
+    if (!document.getElementById("fap-iplog-backdrop") && document.body) {
+      document.body.appendChild(backdrop);
+    }
+  }
+  if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
+
+  var currentEmail = "";
+
+  function extractIpsForEmail(rawText, email) {
+    var lines = String(rawText || "").split(/\r?\n/);
+    var map = {};
+    var ipRe = /(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?/g;
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (!line || line.indexOf(email) === -1) continue;
+      var timeMatch = line.match(/(\d{4}[\/-]\d{2}[\/-]\d{2}\s+\d{2}:\d{2}:\d{2})/);
+      var ts = timeMatch ? timeMatch[1] : "";
+      var m;
+      ipRe.lastIndex = 0;
+      if ((m = ipRe.exec(line)) !== null) {
+        var ip = m[1];
+        if (!map[ip]) map[ip] = { ip: ip, count: 0, last: ts };
+        map[ip].count += 1;
+        if (ts) map[ip].last = ts;
+      }
+    }
+    return Object.keys(map).map(function (k) { return map[k]; })
+      .sort(function (a, b) { return (b.last || "").localeCompare(a.last || "") || (b.count - a.count); });
+  }
+
+  function loadIpLog(email) {
+    var body = document.getElementById("fap-iplog-body");
+    var title = document.getElementById("fap-iplog-title");
+    currentEmail = email;
+    title.textContent = "IP Log — " + email;
+    body.innerHTML = '<div class="fap-iplog-empty">Loading IP logs...</div>';
+
+    var candidates = [
+      "/api/logs?kind=access&lines=1500&q=" + encodeURIComponent(email),
+      "/api/logs?type=access&lines=1500&q=" + encodeURIComponent(email),
+      "/api/logs?lines=1500"
+    ];
+
+    function tryNext(idx) {
+      if (idx >= candidates.length) {
+        body.innerHTML = '<div class="fap-iplog-empty">No access log entries found for this client yet.</div>';
+        return;
+      }
+      fetch(candidates[idx], { credentials: "same-origin" })
+        .then(function (r) {
+          if (!r.ok) throw new Error("HTTP " + r.status);
+          return r.text();
+        })
+        .then(function (text) {
+          var payload = text;
+          try {
+            var j = JSON.parse(text);
+            payload = j.content || j.logs || j.lines || j.data || text;
+            if (Array.isArray(payload)) payload = payload.join("\n");
+          } catch (_) {}
+          var items = extractIpsForEmail(payload, email);
+          if (!items.length && idx < candidates.length - 1) {
+            tryNext(idx + 1);
+            return;
+          }
+          if (!items.length) {
+            body.innerHTML = '<div class="fap-iplog-empty">No IP entries found for <strong>' + email + '</strong> in recent access logs.</div>';
+            return;
+          }
+          body.innerHTML = items.map(function (it) {
+            return '<div class="fap-iplog-row">' +
+              '<div>' +
+                '<div class="fap-iplog-ip">' + it.ip + '</div>' +
+                '<div class="fap-iplog-meta">' + (it.last ? ('Last seen: ' + it.last) : 'Recent connection') + '</div>' +
+              '</div>' +
+              '<div style="display:flex;align-items:center;gap:6px;">' +
+                '<span class="fap-iplog-badge">' + it.count + 'x</span>' +
+                '<button type="button" class="fap-iplog-ctrl" data-fap-copy-ip="' + it.ip + '">Copy</button>' +
+              '</div>' +
+            '</div>';
+          }).join("");
+        })
+        .catch(function () {
+          tryNext(idx + 1);
+        });
+    }
+    tryNext(0);
+  }
+
+  document.addEventListener("click", function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest("[data-fap-iplog-email]") : null;
+    if (btn) {
+      e.preventDefault();
+      e.stopPropagation();
+      mount();
+      backdrop.classList.add("open");
+      loadIpLog(btn.getAttribute("data-fap-iplog-email") || "");
+      return;
+    }
+    var copyBtn = e.target && e.target.closest ? e.target.closest("[data-fap-copy-ip]") : null;
+    if (copyBtn) {
+      var ip = copyBtn.getAttribute("data-fap-copy-ip");
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(ip);
+      }
+      copyBtn.textContent = "Copied";
+      setTimeout(function () { copyBtn.textContent = "Copy"; }, 1200);
+      return;
+    }
+    if (e.target === backdrop || (e.target && e.target.id === "fap-iplog-close")) {
+      backdrop.classList.remove("open");
+      return;
+    }
+    if (e.target && e.target.id === "fap-iplog-refresh" && currentEmail) {
+      loadIpLog(currentEmail);
+    }
+  });
 })();
