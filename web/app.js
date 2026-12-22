@@ -418,7 +418,7 @@
 
     var st = state.lastStatus || {};
     topActions.innerHTML = '<div class="top-tools">' +
-      '<div class="db-status-pill num" id="dashDbBadge"><span class="dot ' + (st.xray_running !== false ? 'ok' : '') + '"></span>DB: ' + esc(st.db_type || 'sqlite') + ' v' + esc(st.version || '1.1.23') + '</div>' +
+      '<div class="db-status-pill num" id="dashDbBadge"><span class="dot ' + (st.xray_running !== false ? 'ok' : '') + '"></span>DB: ' + esc(st.db_type || 'sqlite') + ' v' + esc(st.version || '1.1.26') + '</div>' +
       '<button type="button" class="btn sec" id="dashRefreshBtn">' +
         '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>' +
         'Refresh Now' +
@@ -455,7 +455,7 @@
 
       var dbBadge = document.getElementById('dashDbBadge');
       if (dbBadge) {
-        dbBadge.innerHTML = '<span class="dot ' + (s.xray_running ? 'ok' : '') + '"></span>DB: ' + esc(s.db_type || 'sqlite') + ' v' + esc(s.version || '1.1.23');
+        dbBadge.innerHTML = '<span class="dot ' + (s.xray_running ? 'ok' : '') + '"></span>DB: ' + esc(s.db_type || 'sqlite') + ' v' + esc(s.version || '1.1.26');
       }
 
       var navClBadge = document.getElementById('navClientBadge');
@@ -3611,7 +3611,7 @@ setTimeout(function () {
 }, 250);
 
 // === FAP_RELEASE_NOTIFIER_START ===
-var FAP_CURRENT_VERSION = '1.1.4';
+var FAP_CURRENT_VERSION = '1.1.26';
 var FAP_GITHUB_REPO = 'VahidDashtbani/fastasiapanel';
 
 function fapNormalizeVersion(v) {
@@ -3647,7 +3647,7 @@ async function fapTriggerSelfUpdate() {
     if (statusEl) statusEl.textContent = 'آپدیت انجام شد؛ در حال بارگذاری مجدد...';
     setTimeout(function () { window.location.reload(); }, 2500);
   } catch (err) {
-    if (statusEl) statusEl.textContent = 'خطا در آپدیت خودکار: ' + (err && err.message ? err.message : err) + ' (از update.sh در سرور استفاده کنید)';
+    if (statusEl) statusEl.textContent = 'Auto-update failed: ' + (err && err.message ? err.message : err) + '. Run update.sh on the server to update manually.';
     if (btn) btn.disabled = false;
   }
 }
@@ -3668,7 +3668,7 @@ function fapShowReleaseBanner(rel) {
   bar.innerHTML =
     '<div style="display:flex;flex-direction:column;gap:4px;">' +
       '<strong style="color:#4ade80;">نسخه جدید ' + rel.tag_name + ' منتشر شد!</strong>' +
-      '<span id="fapUpdateStatusText" style="font-size:13px;color:#cbd5e1;">نسخه فعلی شما v' + FAP_CURRENT_VERSION + ' است. برای دریافت قابلیت‌ها و رفع باگ‌ها آپدیت کنید.</span>' +
+      '<span id="fapUpdateStatusText" style="font-size:13px;color:#cbd5e1;">Outdated version: you are running v' + FAP_CURRENT_VERSION + '. A newer release is available — update to get the latest features and security fixes.</span>' +
     '</div>' +
     '<div style="display:flex;align-items:center;gap:8px;">' +
       '<button type="button" id="fapUpdateNowBtn" style="background:#16a34a;color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-weight:600;">آپدیت خودکار</button>' +
