@@ -8,6 +8,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -56,4 +57,31 @@ func VerifyRequest(secret, tsHeader, sigHeader string, body []byte) error {
 		return fmt.Errorf("invalid signature")
 	}
 	return nil
+}
+
+const HeaderNonce = "X-Node-Nonce"
+
+var (
+	replayMu    sync.Mutex
+	replayCache = map[string]int64{}
+)
+
+// CheckAndMarkNonce rejects replayed nonces within MaxSkewSeconds*2 window.
+func CheckAndMarkNonce(nonce string, now int64) bool {
+	if strings.TrimSpace(nonce) == "" {
+		return false
+	}
+	replayMu.Lock()
+	defer replayMu.Unlock()
+	cutoff := now - MaxSkewSeconds*2
+	for k, ts := range replayCache {
+		if ts < cutoff {
+			delete(replayCache, k)
+		}
+	}
+	if _, exists := replayCache[nonce]; exists {
+		return false
+	}
+	replayCache[nonce] = now
+	return true
 }

@@ -25,6 +25,7 @@ type Node struct {
 }
 
 type Event struct {
+	ID      string `json:"id,omitempty"`
 	Action  string `json:"action"` // upsert_client, delete_client, ban_client, reset_traffic, sync_inbound
 	Payload any    `json:"payload"`
 	TS      int64  `json:"ts"`
@@ -133,6 +134,7 @@ func (m *Manager) pushToNode(node Node, ev Event) error {
 		sig := SignPayload(node.APIKey, ts, body)
 		req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
 		req.Header.Set(HeaderSignature, sig)
+		req.Header.Set(HeaderNonce, strconv.FormatInt(ts, 10)+"-"+strconv.FormatInt(time.Now().UnixNano(), 10))
 	}
 	resp, err := m.client.Do(req)
 	if err != nil {
@@ -159,4 +161,11 @@ func (m *Manager) updateNodeStatus(idx int, err error) {
 		m.nodes[idx].Online = true
 		m.nodes[idx].LastErr = ""
 	}
+}
+
+// SyncNodes replaces the in-memory node list from the single source of truth (store.State.Nodes).
+func (m *Manager) SyncNodes(nodes []Node) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nodes = append([]Node(nil), nodes...)
 }

@@ -2622,10 +2622,11 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 	var secrets []string
 	if s := strings.TrimSpace(st.Settings["node_sync_secret"]); s != "" {
 		secrets = append(secrets, s)
-	}
-	for _, n := range st.Nodes {
-		if t := strings.TrimSpace(n.Token); t != "" {
-			secrets = append(secrets, t)
+	} else {
+		for _, n := range st.Nodes {
+			if t := strings.TrimSpace(n.Token); t != "" {
+				secrets = append(secrets, t)
+			}
 		}
 	}
 	if len(secrets) == 0 {
@@ -2648,6 +2649,13 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 	if !verified {
 		w.WriteHeader(http.StatusUnauthorized)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "sync auth failed: " + lastErr.Error()})
+		return
+	}
+
+	nonceHdr := strings.TrimSpace(r.Header.Get(nodesync.HeaderNonce))
+	if nonceHdr != "" && !nodesync.CheckAndMarkNonce(nonceHdr, time.Now().Unix()) {
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "replayed sync request (duplicate nonce)"})
 		return
 	}
 
@@ -2680,6 +2688,13 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 				}
 				if !foundIB {
 					return errors.New("unknown inbound_id for client: " + c.InboundID)
+				}
+			}
+			if c.Email != "" {
+				for _, existing := range s.Clients {
+					if existing.ID != c.ID && strings.EqualFold(existing.Email, c.Email) {
+						return errors.New("duplicate client email: " + c.Email)
+					}
 				}
 			}
 			for i := range s.Clients {
@@ -2789,16 +2804,28 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 	}
 	if needReload {
 		if err := a.xr.Restart(); err != nil {
+			_ = a.st.Update(func(s *store.State) error {
+				if s.Settings == nil {
+					s.Settings = map[string]string{}
+				}
+				s.Settings["pending_reload"] = "true"
+				return nil
+			})
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]any{
-				"ok":       false,
-				"applied":  true,
-				"reloaded": false,
-				"action":   ev.Action,
-				"error":    "xray restart failed: " + err.Error(),
+				"ok":             false,
+				"applied":        true,
+				"reloaded":       false,
+				"pending_reload": true,
+				"action":         ev.Action,
+				"error":          "xray restart failed: " + err.Error(),
 			})
 			return
 		}
+		_ = a.st.Update(func(s *store.State) error {
+			delete(s.Settings, "pending_reload")
+			return nil
+		})
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "applied": true, "action": ev.Action, "reloaded": needReload})
 }
