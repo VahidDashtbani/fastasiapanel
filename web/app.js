@@ -5418,6 +5418,12 @@ function fapMakeScannableQR(text, sizePx) {
       .sort(function (a, b) { return (b.last || "").localeCompare(a.last || "") || (b.count - a.count); });
   }
 
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
   function loadIpLog(email) {
     var body = document.getElementById("fap-iplog-body");
     var title = document.getElementById("fap-iplog-title");
