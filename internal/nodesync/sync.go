@@ -41,8 +41,6 @@ type outboxItem struct {
 	NextRetry int64    `json:"next_retry"`
 }
 
-var syncDirFn = func(d *os.File) error { return d.Sync() }
-
 var errDirSyncAfterRename = errors.New("outbox committed by rename, but directory sync failed")
 
 const (
@@ -60,6 +58,7 @@ type Manager struct {
 	wake      chan struct{}
 	client    *http.Client
 	stop      chan struct{}
+	syncDirFn func(*os.File) error
 	once      sync.Once
 }
 
@@ -75,7 +74,8 @@ func newManagerWithoutWorker(queuePath ...string) *Manager {
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		stop: make(chan struct{}),
+		stop:      make(chan struct{}),
+		syncDirFn: func(d *os.File) error { return d.Sync() },
 	}
 	m.loadOutbox()
 	return m
@@ -251,7 +251,11 @@ func (m *Manager) saveOutboxLocked() error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := syncDirFn(d); err != nil {
+	syncDir := m.syncDirFn
+	if syncDir == nil {
+		syncDir = func(f *os.File) error { return f.Sync() }
+	}
+	if err := syncDir(d); err != nil {
 		_ = d.Close()
 		return fmt.Errorf("%w: %v", errDirSyncAfterRename, err)
 	}

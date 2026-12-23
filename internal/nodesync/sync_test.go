@@ -1,6 +1,7 @@
 package nodesync
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -166,29 +167,45 @@ func TestOutboxProcessRollback(t *testing.T) {
 func TestOutboxDirSyncFailureAfterRenameDoesNotRollback(t *testing.T) {
 	dir := t.TempDir()
 	qp := filepath.Join(dir, "outbox.json")
-
-	origSyncDirFn := syncDirFn
-	syncDirFn = func(d *os.File) error {
+	injectErr := func(d *os.File) error {
 		return errors.New("injected dir sync error")
 	}
-	t.Cleanup(func() {
-		syncDirFn = origSyncDirFn
-	})
 
-	// 1) Verify Broadcast does NOT roll back and actually replaces the file on disk
+	// 1) Verify Broadcast does NOT roll back and commits valid JSON to disk
 	m := newManagerWithoutWorker(qp)
+	m.syncDirFn = injectErr
 	m.SyncNodes([]Node{{ID: "n1", Name: "node1", Address: "http://127.0.0.1:1", APIKey: "k1", Enabled: true}})
 	m.Broadcast("reset_traffic", map[string]any{"id": "c-dir-sync"})
 
 	if m.QueueSize() != 1 {
 		t.Fatalf("expected Broadcast to keep 1 item after post-rename dir sync failure, got %d", m.QueueSize())
 	}
+	m.mu.RLock()
+	wantID := m.outbox[0].Event.ID
+	m.mu.RUnlock()
+
 	data, err := os.ReadFile(qp)
 	if err != nil {
 		t.Fatalf("expected renamed outbox file to exist, got err: %v", err)
 	}
-	if len(data) == 0 {
-		t.Fatalf("expected renamed outbox file to be non-empty")
+	var decoded []outboxItem
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("expected valid JSON in renamed outbox file, got err: %v", err)
+	}
+	if len(decoded) != 1 {
+		t.Fatalf("expected 1 item in decoded outbox JSON, got %d", len(decoded))
+	}
+	if decoded[0].Event.ID != wantID {
+		t.Fatalf("expected decoded Event.ID %q, got %q", wantID, decoded[0].Event.ID)
+	}
+	if decoded[0].Event.Action != "reset_traffic" {
+		t.Fatalf("expected decoded Event.Action reset_traffic, got %q", decoded[0].Event.Action)
+	}
+	if gotPayloadID, _ := decoded[0].Event.Payload["id"].(string); gotPayloadID != "c-dir-sync" {
+		t.Fatalf("expected decoded payload id c-dir-sync, got %v", decoded[0].Event.Payload["id"])
+	}
+	if len(decoded[0].Pending) != 1 || decoded[0].Pending[0] != "n1" {
+		t.Fatalf("expected decoded pending [n1], got %v", decoded[0].Pending)
 	}
 
 	// 2) Verify saveOutboxLocked returns sentinel errDirSyncAfterRename
@@ -201,6 +218,7 @@ func TestOutboxDirSyncFailureAfterRenameDoesNotRollback(t *testing.T) {
 
 	// 3) Verify processOutbox does NOT roll back after post-rename dir sync failure
 	m2 := newManagerWithoutWorker(qp)
+	m2.syncDirFn = injectErr
 	m2.mu.Lock()
 	m2.outbox = []outboxItem{
 		{
