@@ -462,45 +462,7 @@ func buildInbounds(st store.State) []any {
 		if !ib.Enable {
 			continue
 		}
-		if ib.Protocol == "hysteria2" {
-			continue
-		}
-		if ib.Protocol == "mtproto" {
-			o, _ := ParseOptions(ib.Raw)
-			listen := ib.Listen
-			if listen == "" {
-				listen = "0.0.0.0"
-			}
-			users := make([]map[string]any, 0)
-			for _, c := range st.Clients {
-				if c.InboundID == ib.ID && c.Enable {
-					users = append(users, map[string]any{
-						"email":  c.Email,
-						"secret": mtprotoSecret(o.MTProtoSecret, c.UUID),
-					})
-				}
-			}
-			if len(users) == 0 && strings.TrimSpace(o.MTProtoSecret) != "" {
-				users = append(users, map[string]any{
-					"secret": mtprotoSecret(o.MTProtoSecret, ""),
-				})
-			}
-			if len(users) == 0 {
-				continue
-			}
-			tag := ib.Tag
-			if tag == "" {
-				tag = fmt.Sprintf("in-%d", ib.ID)
-			}
-			list = append(list, map[string]any{
-				"tag":      tag,
-				"listen":   listen,
-				"port":     ib.Port,
-				"protocol": "mtproto",
-				"settings": map[string]any{
-					"users": users,
-				},
-			})
+		if ib.Protocol == "mtproto" || ib.Protocol == "hysteria2" {
 			continue
 		}
 		o, _ := ParseOptions(ib.Raw)

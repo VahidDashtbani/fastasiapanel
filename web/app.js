@@ -1419,7 +1419,8 @@
     var initialUuid = c ? (c.uuid || '') : (isMtproto
       ? Array.from((window.crypto || window.msCrypto).getRandomValues(new Uint8Array(16))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('')
       : (typeof fapGenUUIDv4 === 'function' ? fapGenUUIDv4() : ''));
-    var initialClientJson = c ? JSON.stringify({
+    var mtSecretPreview = (c && c.uuid) ? String(c.uuid).replace(/-/g, '').toLowerCase() : '';
+    var clientJsonObj = c ? {
       email: c.email || '',
       uuid: c.uuid || '',
       sub_id: c.sub_id || '',
@@ -1432,7 +1433,11 @@
       comment: c.comment || '',
       flow: c.flow || '',
       enable: Boolean(c.enable)
-    }, null, 2) : '';
+    } : null;
+    if (clientJsonObj && isMtproto) {
+      clientJsonObj.secret = mtSecretPreview;
+    }
+    var initialClientJson = clientJsonObj ? JSON.stringify(clientJsonObj, null, 2) : '';
 
     var body = '<div class="grid2">' +
       ibSelectHTML +
