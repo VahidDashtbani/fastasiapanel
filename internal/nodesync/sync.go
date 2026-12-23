@@ -41,6 +41,8 @@ type outboxItem struct {
 	NextRetry int64    `json:"next_retry"`
 }
 
+var errDirSyncAfterRename = errors.New("outbox committed by rename, but directory sync failed")
+
 const (
 	defaultQueuePath = "data/nodesync-outbox.json"
 	maxOutboxRetries = 700
@@ -59,7 +61,7 @@ type Manager struct {
 	once      sync.Once
 }
 
-func NewManager(queuePath ...string) *Manager {
+func newManagerWithoutWorker(queuePath ...string) *Manager {
 	qp := defaultQueuePath
 	if len(queuePath) > 0 && strings.TrimSpace(queuePath[0]) != "" {
 		qp = strings.TrimSpace(queuePath[0])
@@ -74,6 +76,11 @@ func NewManager(queuePath ...string) *Manager {
 		stop: make(chan struct{}),
 	}
 	m.loadOutbox()
+	return m
+}
+
+func NewManager(queuePath ...string) *Manager {
+	m := newManagerWithoutWorker(queuePath...)
 	go m.worker()
 	return m
 }
@@ -163,10 +170,14 @@ func (m *Manager) Broadcast(action string, payload map[string]any) {
 		NextRetry: 0,
 	})
 	if err := m.saveOutboxLocked(); err != nil {
-		log.Printf("nodesync: failed to persist outbox (rolling back event %s): %v", ev.ID, err)
-		m.outbox = prev
-		m.mu.Unlock()
-		return
+		if errors.Is(err, errDirSyncAfterRename) {
+			log.Printf("nodesync: outbox durability warning for event %s: %v", ev.ID, err)
+		} else {
+			log.Printf("nodesync: failed to persist outbox (rolling back event %s): %v", ev.ID, err)
+			m.outbox = prev
+			m.mu.Unlock()
+			return
+		}
 	}
 	m.mu.Unlock()
 
@@ -201,10 +212,42 @@ func (m *Manager) saveOutboxLocked() error {
 		return err
 	}
 	tmp := m.queuePath + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, m.queuePath)
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, m.queuePath); err != nil {
+		_ = d.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := d.Sync(); err != nil {
+		_ = d.Close()
+		return fmt.Errorf("%w: %v", errDirSyncAfterRename, err)
+	}
+	if err := d.Close(); err != nil {
+		return fmt.Errorf("%w: %v", errDirSyncAfterRename, err)
+	}
+	return nil
 }
 
 func backoffSeconds(attempt int) int64 {
@@ -327,8 +370,12 @@ func (m *Manager) processOutbox() {
 		prev := m.outbox
 		m.outbox = nextOutbox
 		if err := m.saveOutboxLocked(); err != nil {
-			log.Printf("nodesync: failed to save outbox (rolling back): %v", err)
-			m.outbox = prev
+			if errors.Is(err, errDirSyncAfterRename) {
+				log.Printf("nodesync: outbox durability warning after processOutbox rename: %v", err)
+			} else {
+				log.Printf("nodesync: failed to save outbox (rolling back): %v", err)
+				m.outbox = prev
+			}
 		}
 		m.mu.Unlock()
 	}
