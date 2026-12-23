@@ -3,7 +3,10 @@ package nodesync
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,156 +28,335 @@ type Node struct {
 }
 
 type Event struct {
-	ID      string `json:"id,omitempty"`
-	Action  string `json:"action"` // upsert_client, delete_client, ban_client, reset_traffic, sync_inbound
-	Payload any    `json:"payload"`
-	TS      int64  `json:"ts"`
+	ID      string         `json:"id,omitempty"`
+	Action  string         `json:"action"`
+	Payload map[string]any `json:"payload,omitempty"`
+	Time    int64          `json:"time"`
 }
+
+type outboxItem struct {
+	Event     Event    `json:"event"`
+	Pending   []string `json:"pending"` // node IDs that haven't ACKed yet
+	Attempts  int      `json:"attempts"`
+	NextRetry int64    `json:"next_retry"`
+}
+
+const (
+	defaultQueuePath = "data/nodesync-outbox.json"
+	maxOutboxRetries = 10
+	maxOutboxAgeSec  = 7 * 24 * 3600
+	maxOutboxItems   = 5000
+)
 
 type Manager struct {
-	mu      sync.RWMutex
-	cfgPath string
-	nodes   []Node
-	queue   chan Event
-	client  *http.Client
+	mu        sync.RWMutex
+	nodes     map[string]*Node
+	outbox    []outboxItem
+	queuePath string
+	wake      chan struct{}
+	client    *http.Client
+	stop      chan struct{}
+	once      sync.Once
 }
 
-func NewManager(cfgPath string) *Manager {
+func NewManager(_ ...string) *Manager {
 	m := &Manager{
-		cfgPath: cfgPath,
-		queue:   make(chan Event, 256),
-		client:  &http.Client{Timeout: 8 * time.Second},
+		nodes:     make(map[string]*Node),
+		queuePath: defaultQueuePath,
+		wake:      make(chan struct{}, 1),
+		client: &http.Client{
+			Timeout: 10 * time.Second,
+		},
+		stop: make(chan struct{}),
 	}
-	_ = m.Load()
+	m.loadOutbox()
 	go m.worker()
 	return m
 }
 
-func (m *Manager) Load() error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	b, err := os.ReadFile(m.cfgPath)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(b, &m.nodes)
+func (m *Manager) Stop() {
+	m.once.Do(func() {
+		close(m.stop)
+	})
 }
 
-func (m *Manager) Save(nodes []Node) error {
+func (m *Manager) SyncNodes(list []Node) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.nodes = nodes
-	_ = os.MkdirAll(filepath.Dir(m.cfgPath), 0700)
-	b, err := json.MarshalIndent(nodes, "", "  ")
-	if err != nil {
-		return err
+	next := make(map[string]*Node, len(list))
+	for _, n := range list {
+		if n.ID == "" {
+			continue
+		}
+		cp := n
+		if prev, ok := m.nodes[n.ID]; ok {
+			cp.LastSync = prev.LastSync
+			cp.LastErr = prev.LastErr
+			if !cp.Online && prev.Online {
+				cp.Online = prev.Online
+			}
+		}
+		next[n.ID] = &cp
 	}
-	return os.WriteFile(m.cfgPath, b, 0600)
+	m.nodes = next
 }
 
 func (m *Manager) List() []Node {
+	return m.ListNodes()
+}
+
+func (m *Manager) ListNodes() []Node {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	out := make([]Node, len(m.nodes))
-	copy(out, m.nodes)
+	out := make([]Node, 0, len(m.nodes))
+	for _, n := range m.nodes {
+		out = append(out, *n)
+	}
 	return out
 }
 
-// Broadcast queues an event to be pushed asynchronously to all enabled nodes.
-func (m *Manager) Broadcast(action string, payload any) {
+func (m *Manager) QueueSize() int {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return len(m.outbox)
+}
+
+// Broadcast persists the event to the durable outbox and wakes the delivery worker.
+func (m *Manager) Broadcast(action string, payload map[string]any) {
 	evID, err := NewNonce()
 	if err != nil {
+		log.Printf("nodesync: failed to generate event ID: %v", err)
 		return
 	}
 	ev := Event{
 		ID:      evID,
 		Action:  action,
 		Payload: payload,
-		TS:      time.Now().Unix(),
+		Time:    time.Now().Unix(),
 	}
+
+	m.mu.Lock()
+	pending := make([]string, 0, len(m.nodes))
+	for id, n := range m.nodes {
+		if n.Enabled && strings.TrimSpace(n.Address) != "" && strings.TrimSpace(n.APIKey) != "" {
+			pending = append(pending, id)
+		}
+	}
+	if len(pending) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	if len(m.outbox) >= maxOutboxItems {
+		log.Printf("nodesync: outbox at capacity (%d), dropping oldest item", maxOutboxItems)
+		m.outbox = m.outbox[1:]
+	}
+	m.outbox = append(m.outbox, outboxItem{
+		Event:     ev,
+		Pending:   pending,
+		Attempts:  0,
+		NextRetry: 0,
+	})
+	if err := m.saveOutboxLocked(); err != nil {
+		log.Printf("nodesync: failed to persist outbox: %v", err)
+	}
+	m.mu.Unlock()
+
 	select {
-	case m.queue <- ev:
+	case m.wake <- struct{}{}:
 	default:
-		// Queue full; drop to avoid blocking the main panel handler.
 	}
 }
 
-func (m *Manager) worker() {
-	for ev := range m.queue {
-		nodes := m.List()
-		if len(nodes) == 0 {
-			continue
-		}
-		var wg sync.WaitGroup
-		for i := range nodes {
-			n := nodes[i]
-			if !n.Enabled || strings.TrimSpace(n.Address) == "" {
-				continue
-			}
-			wg.Add(1)
-			go func(idx int, node Node) {
-				defer wg.Done()
-				err := m.pushToNode(node, ev)
-				m.updateNodeStatus(idx, err)
-			}(i, n)
-		}
-		wg.Wait()
+func (m *Manager) loadOutbox() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	data, err := os.ReadFile(m.queuePath)
+	if err != nil {
+		return
 	}
+	var items []outboxItem
+	if err := json.Unmarshal(data, &items); err != nil {
+		log.Printf("nodesync: corrupt outbox file ignored: %v", err)
+		return
+	}
+	m.outbox = items
 }
 
-func (m *Manager) pushToNode(node Node, ev Event) error {
-	addr := strings.TrimRight(node.Address, "/")
-	url := addr + "/api/nodes/sync/receive"
-	body, err := json.Marshal(ev)
+func (m *Manager) saveOutboxLocked() error {
+	dir := filepath.Dir(m.queuePath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.Marshal(m.outbox)
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
+	tmp := m.queuePath + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, m.queuePath)
+}
+
+func backoffSeconds(attempt int) int64 {
+	delays := []int64{5, 15, 45, 120, 300, 900}
+	if attempt <= 0 {
+		return delays[0]
+	}
+	idx := attempt - 1
+	if idx >= len(delays) {
+		idx = len(delays) - 1
+	}
+	return delays[idx]
+}
+
+func (m *Manager) worker() {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-m.stop:
+			return
+		case <-m.wake:
+			m.processOutbox()
+		case <-ticker.C:
+			m.processOutbox()
+		}
+	}
+}
+
+func (m *Manager) processOutbox() {
+	now := time.Now().Unix()
+	m.mu.Lock()
+	if len(m.outbox) == 0 {
+		m.mu.Unlock()
+		return
+	}
+	snapshot := make([]outboxItem, len(m.outbox))
+	copy(snapshot, m.outbox)
+	nodesSnap := make(map[string]Node, len(m.nodes))
+	for k, v := range m.nodes {
+		nodesSnap[k] = *v
+	}
+	m.mu.Unlock()
+
+	changed := false
+	nextOutbox := make([]outboxItem, 0, len(snapshot))
+
+	for _, item := range snapshot {
+		if item.Event.Time > 0 && now-item.Event.Time > maxOutboxAgeSec {
+			log.Printf("nodesync: expired event %s (%s) dropped after age limit", item.Event.ID, item.Event.Action)
+			changed = true
+			continue
+		}
+		if item.NextRetry > now {
+			nextOutbox = append(nextOutbox, item)
+			continue
+		}
+
+		body, err := json.Marshal(item.Event)
+		if err != nil {
+			changed = true
+			continue
+		}
+
+		stillPending := make([]string, 0, len(item.Pending))
+		for _, nodeID := range item.Pending {
+			n, ok := nodesSnap[nodeID]
+			if !ok || !n.Enabled {
+				changed = true
+				continue
+			}
+			err := m.pushToNode(n, body)
+			m.mu.Lock()
+			if cur, exists := m.nodes[nodeID]; exists {
+				if err == nil {
+					cur.Online = true
+					cur.LastSync = now
+					cur.LastErr = ""
+				} else {
+					cur.Online = false
+					cur.LastErr = err.Error()
+				}
+			}
+			m.mu.Unlock()
+
+			if err != nil {
+				stillPending = append(stillPending, nodeID)
+			} else {
+				changed = true
+			}
+		}
+
+		if len(stillPending) > 0 {
+			item.Pending = stillPending
+			item.Attempts++
+			changed = true
+			if item.Attempts >= maxOutboxRetries {
+				log.Printf("nodesync: event %s (%s) dropped after %d failed attempts", item.Event.ID, item.Event.Action, item.Attempts)
+				continue
+			}
+			item.NextRetry = now + backoffSeconds(item.Attempts)
+			nextOutbox = append(nextOutbox, item)
+		} else {
+			changed = true
+		}
+	}
+
+	if changed {
+		m.mu.Lock()
+		// Preserve any new items appended while we were sending HTTP requests.
+		seen := make(map[string]bool, len(snapshot))
+		for _, it := range snapshot {
+			seen[it.Event.ID] = true
+		}
+		for _, it := range m.outbox {
+			if !seen[it.Event.ID] {
+				nextOutbox = append(nextOutbox, it)
+			}
+		}
+		m.outbox = nextOutbox
+		if err := m.saveOutboxLocked(); err != nil {
+			log.Printf("nodesync: failed to save outbox: %v", err)
+		}
+		m.mu.Unlock()
+	}
+}
+
+func (m *Manager) pushToNode(node Node, body []byte) error {
+	base := strings.TrimRight(strings.TrimSpace(node.Address), "/")
+	if base == "" {
+		return errors.New("empty node address")
+	}
+	endpoint := base + "/api/nodes/sync/receive"
+
+	ts := time.Now().Unix()
+	nonce, err := NewNonce()
+	if err != nil {
+		return err
+	}
+	sig := SignPayload(node.APIKey, ts, nonce, body)
+
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if node.APIKey != "" {
-		ts := time.Now().Unix()
-		nonce, err := NewNonce()
-		if err != nil {
-			return err
-		}
-		sig := SignPayload(node.APIKey, ts, nonce, body)
-		req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
-		req.Header.Set(HeaderNonce, nonce)
-		req.Header.Set(HeaderSignature, sig)
-	}
+	req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
+	req.Header.Set(HeaderNonce, nonce)
+	req.Header.Set(HeaderSignature, sig)
+
 	resp, err := m.client.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	return nil
-}
 
-func (m *Manager) updateNodeStatus(idx int, err error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if idx < 0 || idx >= len(m.nodes) {
-		return
+	// 2xx = delivered, 409 = already processed (idempotent duplicate ACK).
+	if (resp.StatusCode >= 200 && resp.StatusCode < 300) || resp.StatusCode == http.StatusConflict {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return nil
 	}
-	m.nodes[idx].LastSync = time.Now().Unix()
-	if err != nil {
-		m.nodes[idx].Online = false
-		m.nodes[idx].LastErr = err.Error()
-	} else {
-		m.nodes[idx].Online = true
-		m.nodes[idx].LastErr = ""
-	}
-}
-
-// SyncNodes replaces the in-memory node list from the single source of truth (store.State.Nodes).
-func (m *Manager) SyncNodes(nodes []Node) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.nodes = append([]Node(nil), nodes...)
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+	return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(b)))
 }

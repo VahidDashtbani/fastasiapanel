@@ -2331,7 +2331,7 @@ func (a *App) deleteToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) restartXray(w http.ResponseWriter, r *http.Request) {
-	if err := a.xr.Restart(); err != nil {
+	if err := a.restartXraySafely(); err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -2601,7 +2601,8 @@ var globalNodeSync = nodesync.NewManager("data/nodesync.json")
 func (a *App) getNodeSyncStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"nodes": globalNodeSync.List(),
+		"queue_size": globalNodeSync.QueueSize(),
+		"nodes":      globalNodeSync.List(),
 	})
 }
 
@@ -2687,12 +2688,6 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 	var applyErr error
 	needReload := false
 	evID := strings.TrimSpace(ev.ID)
-
-	if evID != "" && hasProcessedSyncEvent(&st, evID) {
-		w.WriteHeader(http.StatusConflict)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "duplicate": true, "event_id": evID})
-		return
-	}
 
 	switch ev.Action {
 	case "upsert_client":
@@ -2822,13 +2817,10 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if applyErr == nil && evID != "" {
-		if uerr := a.st.Update(func(s *store.State) error {
-			markProcessedSyncEvent(s, evID)
-			return nil
-		}); uerr != nil {
-			log.Printf("markProcessedSyncEvent failed for %s: %v", evID, uerr)
-		}
+	if errors.Is(applyErr, errDuplicateSyncEvent) {
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "duplicate": true, "event_id": evID})
+		return
 	}
 	if applyErr != nil {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -2837,7 +2829,7 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 	}
 	if needReload {
 		xrayRestartMu.Lock()
-		rErr := a.xr.Restart()
+		rErr := a.restartXraySafely()
 		xrayRestartMu.Unlock()
 		if rErr != nil {
 			err := rErr
@@ -2931,7 +2923,7 @@ func (a *App) hotAddClient(u xray.HotUser) error {
 	if err := a.xr.AddUser("", u); err == nil {
 		return nil
 	}
-	return a.xr.Restart()
+	return a.restartXraySafely()
 }
 
 // hotRemoveClient attempts to remove a single client via Xray HandlerService API (no downtime).
@@ -2940,7 +2932,7 @@ func (a *App) hotRemoveClient(inboundTag, email string) error {
 	if err := a.xr.RemoveUser("", inboundTag, email); err == nil {
 		return nil
 	}
-	return a.xr.Restart()
+	return a.restartXraySafely()
 }
 
 func scrubJSONKey(raw json.RawMessage, target string) json.RawMessage {
@@ -2995,7 +2987,7 @@ func (a *App) startPendingReloadWorker() {
 				continue
 			}
 			xrayRestartMu.Lock()
-			err := a.xr.Restart()
+			err := a.restartXraySafely()
 			xrayRestartMu.Unlock()
 			if err != nil {
 				log.Printf("pending_reload retry failed: %v", err)
@@ -3074,4 +3066,13 @@ func markProcessedSyncEvent(s *store.State, id string) {
 		items = items[len(items)-maxProcessedEvents:]
 	}
 	s.Settings[processedEventsKey] = strings.Join(items, ",")
+}
+
+var errDuplicateSyncEvent = errors.New("duplicate sync event")
+
+// restartXraySafely serializes all Xray restarts across handlers and background workers.
+func (a *App) restartXraySafely() error {
+	xrayRestartMu.Lock()
+	defer xrayRestartMu.Unlock()
+	return a.xr.Restart()
 }
