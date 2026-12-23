@@ -82,8 +82,12 @@ func (m *Manager) List() []Node {
 
 // Broadcast queues an event to be pushed asynchronously to all enabled nodes.
 func (m *Manager) Broadcast(action string, payload any) {
+	evID, err := NewNonce()
+	if err != nil {
+		return
+	}
 	ev := Event{
-		ID:      NewNonce(),
+		ID:      evID,
 		Action:  action,
 		Payload: payload,
 		TS:      time.Now().Unix(),
@@ -132,7 +136,10 @@ func (m *Manager) pushToNode(node Node, ev Event) error {
 	req.Header.Set("Content-Type", "application/json")
 	if node.APIKey != "" {
 		ts := time.Now().Unix()
-		nonce := NewNonce()
+		nonce, err := NewNonce()
+		if err != nil {
+			return err
+		}
 		sig := SignPayload(node.APIKey, ts, nonce, body)
 		req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
 		req.Header.Set(HeaderNonce, nonce)

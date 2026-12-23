@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"fastasiapanel/internal/auth"
@@ -2228,6 +2229,7 @@ func (a *App) pingNode(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
+	a.syncNodesFromState()
 	reply(w, http.StatusOK, map[string]any{"status": status, "remote": remote})
 }
 
@@ -2681,14 +2683,16 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
 		return
 	}
-	if strings.TrimSpace(ev.ID) != "" && !nodesync.CheckAndMarkNonce("ev:"+strings.TrimSpace(ev.ID), time.Now().Unix()) {
-		w.WriteHeader(http.StatusConflict)
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "duplicate": true, "event_id": ev.ID})
-		return
-	}
 	payloadBytes, _ := json.Marshal(ev.Payload)
 	var applyErr error
 	needReload := false
+	evID := strings.TrimSpace(ev.ID)
+
+	if evID != "" && hasProcessedSyncEvent(&st, evID) {
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "duplicate": true, "event_id": evID})
+		return
+	}
 
 	switch ev.Action {
 	case "upsert_client":
@@ -2818,20 +2822,34 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if applyErr == nil && evID != "" {
+		if uerr := a.st.Update(func(s *store.State) error {
+			markProcessedSyncEvent(s, evID)
+			return nil
+		}); uerr != nil {
+			log.Printf("markProcessedSyncEvent failed for %s: %v", evID, uerr)
+		}
+	}
 	if applyErr != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "failed to apply sync event: " + applyErr.Error()})
 		return
 	}
 	if needReload {
-		if err := a.xr.Restart(); err != nil {
-			_ = a.st.Update(func(s *store.State) error {
+		xrayRestartMu.Lock()
+		rErr := a.xr.Restart()
+		xrayRestartMu.Unlock()
+		if rErr != nil {
+			err := rErr
+			if uerr := a.st.Update(func(s *store.State) error {
 				if s.Settings == nil {
 					s.Settings = map[string]string{}
 				}
 				s.Settings["pending_reload"] = "true"
 				return nil
-			})
+			}); uerr != nil {
+				log.Printf("pending_reload persist failed: %v", uerr)
+			}
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"ok":             false,
@@ -2976,7 +2994,10 @@ func (a *App) startPendingReloadWorker() {
 			if a.st.Setting("pending_reload") != "true" {
 				continue
 			}
-			if err := a.xr.Restart(); err != nil {
+			xrayRestartMu.Lock()
+			err := a.xr.Restart()
+			xrayRestartMu.Unlock()
+			if err != nil {
 				log.Printf("pending_reload retry failed: %v", err)
 				continue
 			}
@@ -3012,4 +3033,45 @@ func (a *App) syncNodesFromState() {
 		})
 	}
 	globalNodeSync.SyncNodes(out)
+}
+
+var xrayRestartMu sync.Mutex
+
+const (
+	processedEventsKey = "processed_sync_events"
+	maxProcessedEvents = 2000
+)
+
+func hasProcessedSyncEvent(s *store.State, id string) bool {
+	if id == "" || s.Settings == nil {
+		return false
+	}
+	raw := s.Settings[processedEventsKey]
+	if raw == "" {
+		return false
+	}
+	for _, part := range strings.Split(raw, ",") {
+		if part == id {
+			return true
+		}
+	}
+	return false
+}
+
+func markProcessedSyncEvent(s *store.State, id string) {
+	if id == "" {
+		return
+	}
+	if s.Settings == nil {
+		s.Settings = map[string]string{}
+	}
+	var items []string
+	if raw := s.Settings[processedEventsKey]; raw != "" {
+		items = strings.Split(raw, ",")
+	}
+	items = append(items, id)
+	if len(items) > maxProcessedEvents {
+		items = items[len(items)-maxProcessedEvents:]
+	}
+	s.Settings[processedEventsKey] = strings.Join(items, ",")
 }

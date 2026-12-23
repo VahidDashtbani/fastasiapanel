@@ -26,12 +26,13 @@ var (
 )
 
 // NewNonce returns a cryptographically random 16-byte hex string.
-func NewNonce() string {
+// Returns an error instead of falling back to weak time-based entropy.
+func NewNonce() (string, error) {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 16)
+		return "", errors.New("crypto/rand failed: " + err.Error())
 	}
-	return hex.EncodeToString(b)
+	return hex.EncodeToString(b), nil
 }
 
 // SignPayload computes HMAC-SHA256 over "<timestamp>.<nonce>.<body>".
@@ -45,7 +46,8 @@ func SignPayload(secret string, ts int64, nonce string, body []byte) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
-// CheckAndMarkNonce rejects empty or already-seen nonces within the replay window.
+// CheckAndMarkNonce rejects empty, already-seen, or overflow nonces (fail-closed).
+// Valid unexpired nonces are never evicted to prevent replay attacks.
 func CheckAndMarkNonce(nonce string, now int64) bool {
 	nonce = strings.TrimSpace(nonce)
 	if nonce == "" {
@@ -63,26 +65,14 @@ func CheckAndMarkNonce(nonce string, now int64) bool {
 		return false
 	}
 	if len(replayCache) >= maxReplayItems {
-		// Evict oldest entries if cache hits cap
-		var oldestK string
-		var oldestTS int64
-		for k, ts := range replayCache {
-			if oldestK == "" || ts < oldestTS {
-				oldestK = k
-				oldestTS = ts
-			}
-		}
-		if oldestK != "" {
-			delete(replayCache, oldestK)
-		}
+		// Fail closed: do not evict active unexpired nonces.
+		return false
 	}
 	replayCache[nonce] = now
 	return true
 }
 
 // VerifyRequest validates timestamp skew, required nonce, and HMAC-SHA256 signature.
-// It does NOT consume the nonce so callers can check multiple candidate secrets safely;
-// call CheckAndMarkNonce after VerifyRequest succeeds.
 func VerifyRequest(secret, tsHeader, nonceHeader, sigHeader string, body []byte) error {
 	if strings.TrimSpace(secret) == "" {
 		return errors.New("empty secret")
