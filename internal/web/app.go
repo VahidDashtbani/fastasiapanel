@@ -9,6 +9,7 @@ import (
 	"github.com/skip2/go-qrcode"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -55,6 +56,7 @@ func New(cfg config.Config, st *store.Store, au *auth.Manager, xr *xray.Manager,
 		return nil
 	})
 	app.startTelegramBot()
+	app.startPendingReloadWorker()
 	return app
 }
 
@@ -2180,6 +2182,9 @@ func (a *App) createNode(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
 	}
+	if err == nil {
+		a.syncNodesFromState()
+	}
 	reply(w, http.StatusCreated, map[string]string{"id": id})
 }
 
@@ -2244,6 +2249,9 @@ func (a *App) deleteNode(w http.ResponseWriter, r *http.Request) {
 		s.Nodes = kept
 		return nil
 	})
+	if err == nil {
+		a.syncNodesFromState()
+	}
 	a.finish(w, err, map[string]bool{"ok": true})
 }
 
@@ -2555,6 +2563,9 @@ func (a *App) restore(w http.ResponseWriter, r *http.Request) {
 		*cur = incoming
 		return nil
 	})
+	if err == nil {
+		a.syncNodesFromState()
+	}
 	a.finish(w, err, map[string]bool{"ok": true})
 }
 
@@ -2635,11 +2646,17 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tsHdr := r.Header.Get(nodesync.HeaderTimestamp)
+	nonceHdr := strings.TrimSpace(r.Header.Get(nodesync.HeaderNonce))
 	sigHdr := r.Header.Get(nodesync.HeaderSignature)
+	if nonceHdr == "" {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "sync auth failed: missing nonce"})
+		return
+	}
 	verified := false
 	var lastErr error
 	for _, sec := range secrets {
-		if err := nodesync.VerifyRequest(sec, tsHdr, sigHdr, rawBody); err == nil {
+		if err := nodesync.VerifyRequest(sec, tsHdr, nonceHdr, sigHdr, rawBody); err == nil {
 			verified = true
 			break
 		} else {
@@ -2652,8 +2669,7 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nonceHdr := strings.TrimSpace(r.Header.Get(nodesync.HeaderNonce))
-	if nonceHdr != "" && !nodesync.CheckAndMarkNonce(nonceHdr, time.Now().Unix()) {
+	if !nodesync.CheckAndMarkNonce(nonceHdr, time.Now().Unix()) {
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "replayed sync request (duplicate nonce)"})
 		return
@@ -2663,6 +2679,11 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 	if err := json.Unmarshal(rawBody, &ev); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
+		return
+	}
+	if strings.TrimSpace(ev.ID) != "" && !nodesync.CheckAndMarkNonce("ev:"+strings.TrimSpace(ev.ID), time.Now().Unix()) {
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "duplicate": true, "event_id": ev.ID})
 		return
 	}
 	payloadBytes, _ := json.Marshal(ev.Payload)
@@ -2943,4 +2964,52 @@ func deleteKeyRecursive(v any, target string) bool {
 		}
 	}
 	return changed
+}
+
+// startPendingReloadWorker periodically retries Xray restart when pending_reload is set.
+func (a *App) startPendingReloadWorker() {
+	a.syncNodesFromState()
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			if a.st.Setting("pending_reload") != "true" {
+				continue
+			}
+			if err := a.xr.Restart(); err != nil {
+				log.Printf("pending_reload retry failed: %v", err)
+				continue
+			}
+			if err := a.st.Update(func(s *store.State) error {
+				delete(s.Settings, "pending_reload")
+				return nil
+			}); err != nil {
+				log.Printf("pending_reload clear failed: %v", err)
+			} else {
+				log.Printf("pending_reload resolved: xray restarted successfully")
+			}
+		}
+	}()
+}
+
+// syncNodesFromState pushes the canonical node list from store.State.Nodes into globalNodeSync.
+func (a *App) syncNodesFromState() {
+	st := a.st.Snapshot()
+	sharedSecret := strings.TrimSpace(st.Settings["node_sync_secret"])
+	out := make([]nodesync.Node, 0, len(st.Nodes))
+	for _, n := range st.Nodes {
+		key := sharedSecret
+		if key == "" {
+			key = strings.TrimSpace(n.Token)
+		}
+		out = append(out, nodesync.Node{
+			ID:      n.ID,
+			Name:    n.Name,
+			Address: n.Address,
+			APIKey:  key,
+			Enabled: true,
+			Online:  strings.EqualFold(n.Status, "online"),
+		})
+	}
+	globalNodeSync.SyncNodes(out)
 }
