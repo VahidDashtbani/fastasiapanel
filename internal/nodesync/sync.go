@@ -134,10 +134,6 @@ func (m *Manager) pushToNode(node Node, ev Event) error {
 		req.Header.Set(HeaderTimestamp, strconv.FormatInt(ts, 10))
 		req.Header.Set(HeaderSignature, sig)
 	}
-	if node.APIKey != "" {
-		req.Header.Set("X-API-Key", node.APIKey)
-		req.Header.Set("Authorization", "Bearer "+node.APIKey)
-	}
 	resp, err := m.client.Do(req)
 	if err != nil {
 		return err

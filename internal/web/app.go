@@ -290,6 +290,9 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET "+b+"/api/nodes/sync/status", a.protect("system:read", a.getNodeSyncStatus))
 	mux.HandleFunc("POST "+b+"/api/nodes/sync/broadcast", req(a.broadcastNodeSync))
 	mux.HandleFunc("POST "+b+"/api/nodes/sync/receive", a.receiveNodeSync)
+	if b != "" {
+		mux.HandleFunc("POST /api/nodes/sync/receive", a.receiveNodeSync)
+	}
 
 	mux.HandleFunc("GET "+b+"/api/inbounds", a.protect("inbounds:read", a.listInbounds))
 	mux.HandleFunc("POST "+b+"/api/inbounds", a.protect("inbounds:write", a.createInbound))
@@ -2667,6 +2670,18 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applyErr = a.st.Update(func(s *store.State) error {
+			if c.InboundID != "" {
+				foundIB := false
+				for _, ib := range s.Inbounds {
+					if ib.ID == c.InboundID {
+						foundIB = true
+						break
+					}
+				}
+				if !foundIB {
+					return errors.New("unknown inbound_id for client: " + c.InboundID)
+				}
+			}
 			for i := range s.Clients {
 				if s.Clients[i].ID == c.ID {
 					s.Clients[i] = c
@@ -2745,6 +2760,11 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applyErr = a.st.Update(func(s *store.State) error {
+			for _, existing := range s.Inbounds {
+				if existing.ID != ib.ID && existing.Port == ib.Port {
+					return errors.New("inbound port already in use")
+				}
+			}
 			for i := range s.Inbounds {
 				if s.Inbounds[i].ID == ib.ID {
 					s.Inbounds[i] = ib
@@ -2768,9 +2788,19 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if needReload {
-		_ = a.xr.Restart()
+		if err := a.xr.Restart(); err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"ok":       false,
+				"applied":  true,
+				"reloaded": false,
+				"action":   ev.Action,
+				"error":    "xray restart failed: " + err.Error(),
+			})
+			return
+		}
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "action": ev.Action, "reloaded": needReload})
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "applied": true, "action": ev.Action, "reloaded": needReload})
 }
 
 var globalLoginLimiter = auth.NewLoginLimiter(5, 5*time.Minute, 15*time.Minute)
@@ -2811,8 +2841,15 @@ func clientIP(r *http.Request) string {
 	host = strings.Trim(host, "[]")
 	if isTrustedProxy(host) {
 		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-			if first := strings.TrimSpace(strings.Split(xff, ",")[0]); net.ParseIP(first) != nil {
-				return first
+			parts := strings.Split(xff, ",")
+			for i := len(parts) - 1; i >= 0; i-- {
+				cand := strings.TrimSpace(parts[i])
+				if net.ParseIP(cand) == nil {
+					continue
+				}
+				if !isTrustedProxy(cand) || i == 0 {
+					return cand
+				}
 			}
 		}
 		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" && net.ParseIP(xri) != nil {
