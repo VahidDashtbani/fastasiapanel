@@ -63,12 +63,12 @@ func (m *Manager) Save(nodes []Node) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.nodes = nodes
-	_ = os.MkdirAll(filepath.Dir(m.cfgPath), 0755)
+	_ = os.MkdirAll(filepath.Dir(m.cfgPath), 0700)
 	b, err := json.MarshalIndent(nodes, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.cfgPath, b, 0644)
+	return os.WriteFile(m.cfgPath, b, 0600)
 }
 
 func (m *Manager) List() []Node {

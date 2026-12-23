@@ -5456,24 +5456,24 @@ function fapMakeScannableQR(text, sizePx) {
             return String(b.last_seen || "").localeCompare(String(a.last_seen || "")) || (b.count - a.count);
           });
         if (!items.length) {
-          body.innerHTML = '<div class="fap-iplog-empty">No IP entries found for <strong>' + email + '</strong> in <code>data/xray-access.log</code>.</div>';
+          body.innerHTML = '<div class="fap-iplog-empty">No IP entries found for <strong>' + esc(email) + '</strong> in <code>data/xray-access.log</code>.</div>';
           return;
         }
         body.innerHTML = items.map(function (it) {
           return '<div class="fap-iplog-row">' +
             '<div>' +
-              '<div class="fap-iplog-ip">' + it.ip + '</div>' +
-              '<div class="fap-iplog-meta">' + (it.last_seen ? ('Last seen: ' + it.last_seen) : 'Recent connection') + '</div>' +
+              '<div class="fap-iplog-ip">' + esc(it.ip) + '</div>' +
+              '<div class="fap-iplog-meta">' + (it.last_seen ? ('Last seen: ' + esc(it.last_seen)) : 'Recent connection') + '</div>' +
             '</div>' +
             '<div style="display:flex;align-items:center;gap:6px;">' +
               '<span class="fap-iplog-badge">' + it.count + 'x</span>' +
-              '<button type="button" class="fap-iplog-ctrl" data-fap-copy-ip="' + it.ip + '">Copy</button>' +
+              '<button type="button" class="fap-iplog-ctrl" data-fap-copy-ip="' + esc(it.ip) + '">Copy</button>' +
             '</div>' +
           '</div>';
         }).join("");
       })
       .catch(function (err) {
-        body.innerHTML = '<div class="fap-iplog-empty">Failed to load IP log: ' + String(err.message || err) + '</div>';
+        body.innerHTML = '<div class="fap-iplog-empty">Failed to load IP log: ' + esc(String(err.message || err)) + '</div>';
       });
     return;
     var candidates = [];
@@ -5501,18 +5501,18 @@ function fapMakeScannableQR(text, sizePx) {
             return;
           }
           if (!items.length) {
-            body.innerHTML = '<div class="fap-iplog-empty">No IP entries found for <strong>' + email + '</strong> in recent access logs.</div>';
+            body.innerHTML = '<div class="fap-iplog-empty">No IP entries found for <strong>' + esc(email) + '</strong> in recent access logs.</div>';
             return;
           }
           body.innerHTML = items.map(function (it) {
             return '<div class="fap-iplog-row">' +
               '<div>' +
-                '<div class="fap-iplog-ip">' + it.ip + '</div>' +
-                '<div class="fap-iplog-meta">' + (it.last ? ('Last seen: ' + it.last) : 'Recent connection') + '</div>' +
+                '<div class="fap-iplog-ip">' + esc(it.ip) + '</div>' +
+                '<div class="fap-iplog-meta">' + (it.last ? ('Last seen: ' + esc(it.last)) : 'Recent connection') + '</div>' +
               '</div>' +
               '<div style="display:flex;align-items:center;gap:6px;">' +
                 '<span class="fap-iplog-badge">' + it.count + 'x</span>' +
-                '<button type="button" class="fap-iplog-ctrl" data-fap-copy-ip="' + it.ip + '">Copy</button>' +
+                '<button type="button" class="fap-iplog-ctrl" data-fap-copy-ip="' + esc(it.ip) + '">Copy</button>' +
               '</div>' +
             '</div>';
           }).join("");

@@ -71,12 +71,12 @@ func (m *Manager) Save(cfg Config) error {
 		cfg.ErrorThreshold = 10
 	}
 	m.cfg = cfg
-	_ = os.MkdirAll(filepath.Dir(m.cfgPath), 0755)
+	_ = os.MkdirAll(filepath.Dir(m.cfgPath), 0700)
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.cfgPath, b, 0644)
+	return os.WriteFile(m.cfgPath, b, 0600)
 }
 
 func (m *Manager) Get() Config {

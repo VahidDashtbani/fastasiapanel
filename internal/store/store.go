@@ -1,6 +1,8 @@
 package store
 
 import (
+	"crypto/subtle"
+	"crypto/sha256"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -450,12 +452,24 @@ func EnforceQuotaGroups(st *State) bool {
 	return changed
 }
 
+func HashAPIToken(raw string) string {
+	sum := sha256.Sum256([]byte(raw))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
 func ValidateAPIToken(st *State, rawToken, requiredScope string, nowMs int64) bool {
 	if rawToken == "" {
 		return false
 	}
+	rawHash := HashAPIToken(rawToken)
 	for _, t := range st.APITokens {
-		if t.Token != rawToken {
+		matched := false
+		if strings.HasPrefix(t.Token, "sha256:") {
+			matched = subtle.ConstantTimeCompare([]byte(t.Token), []byte(rawHash)) == 1
+		} else {
+			matched = subtle.ConstantTimeCompare([]byte(t.Token), []byte(rawToken)) == 1
+		}
+		if !matched {
 			continue
 		}
 		if t.ExpiresAt > 0 && nowMs >= t.ExpiresAt {
