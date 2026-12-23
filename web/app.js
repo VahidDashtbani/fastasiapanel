@@ -1191,7 +1191,7 @@
       '<label class="span2" data-when="protocol=wireguard">Server Public Key<input class="ltr" name="wg_pub" readonly placeholder="Auto-derived from Private Key" value="' + esc(o.wg_public_key || '') + '"></label>' +
       '<div class="span2" data-when="protocol=wireguard"><button class="btn sec sm" type="button" id="genWgKeysBtn">Generate WireGuard Keys</button></div>' +
       '<label class="span2" data-when="protocol=hysteria2">Auth Password<input class="ltr" name="hy_auth" value="' + esc(o.hysteria_auth || '') + '"></label>' +
-      '<label class="span2" data-when="protocol=mtproto">Proxy Secret<input class="ltr" name="mt_secret" value="' + esc(o.mtproto_secret || '') + '"></label>' +
+      '<label class="span2" data-when="protocol=mtproto">Proxy Secret<div style="display:flex;gap:6px"><input class="ltr" style="flex:1" name="mt_secret" value="' + esc(o.mtproto_secret || '') + '" placeholder="32-char hex or ee..."><button type="button" class="btn ghost sm" id="fap-mt-rand-secret">Random</button></div></label>' +
       '<label data-when="protocol=dokodemo-door">Target Address<input class="ltr" name="doko_addr" placeholder="127.0.0.1 or 1.1.1.1" value="' + esc(o.doko_address || '') + '"></label>' +
       '<label data-when="protocol=dokodemo-door">Target Port<input class="ltr" name="doko_port" type="number" placeholder="53" value="' + esc(o.doko_port || '') + '"></label>' +
 
@@ -1251,6 +1251,18 @@
   function syncInboundForm(form) {
     var f = form.elements;
     var p = f.protocol.value;
+    
+    var mtRandBtn = document.getElementById('fap-mt-rand-secret');
+    if (mtRandBtn && !mtRandBtn._bound) {
+      mtRandBtn._bound = true;
+      mtRandBtn.addEventListener('click', function () {
+        var inp = f.mt_secret;
+        if (!inp) return;
+        var arr = new Uint8Array(16);
+        (window.crypto || window.msCrypto).getRandomValues(arr);
+        inp.value = Array.from(arr).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+      });
+    }
     if (p === 'wireguard' || p === 'mtproto' || p === 'socks' || p === 'http' || p === 'dokodemo-door') {
       f.security.value = 'none';
     }
@@ -1320,7 +1332,7 @@
         wg_private_key: f.wg_priv ? f.wg_priv.value.trim() : '',
         wg_public_key: f.wg_pub ? f.wg_pub.value.trim() : '',
         hysteria_auth: f.hy_auth ? f.hy_auth.value.trim() : '',
-        mtproto_secret: f.mt_secret ? f.mt_secret.value.trim() : '',
+        mtproto_secret: (f.mt_secret && f.mt_secret.value.trim()) ? f.mt_secret.value.trim() : (typeof fapRandHex === 'function' ? fapRandHex(32) : Array.from({length:32}, function(){return Math.floor(Math.random()*16).toString(16);}).join('')),
         external_proxy: f.ext_proxy ? f.ext_proxy.value.trim() : '',
         reality: {
           dest: f.r_dest.value.trim(),

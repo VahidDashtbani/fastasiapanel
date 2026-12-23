@@ -219,9 +219,7 @@ func ValidateInbound(in store.Inbound, o Options) error {
 	if in.Protocol == "hysteria2" && strings.TrimSpace(o.HysteriaAuth) == "" {
 		return errors.New("hysteria2 requires auth password")
 	}
-	if in.Protocol == "mtproto" && strings.TrimSpace(o.MTProtoSecret) == "" {
-		return errors.New("mtproto requires secret")
-	}
+	// mtproto secret is optional; falls back to client UUID (32-char hex) if omitted
 	if in.Protocol == "shadowsocks" {
 		if o.Security != "none" || o.Network != "tcp" {
 			return errors.New("shadowsocks supports only plain tcp here")
