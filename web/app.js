@@ -1415,7 +1415,10 @@
     });
 
     var defaultFlow = c ? c.flow : ((targetIb && (targetIb.options || {}).security === 'reality') ? 'xtls-rprx-vision' : '');
-    var initialUuid = c ? (c.uuid || '') : (typeof fapGenUUIDv4 === 'function' ? fapGenUUIDv4() : '');
+    var isMtproto = targetIb && String(targetIb.protocol || '').toLowerCase() === 'mtproto';
+    var initialUuid = c ? (c.uuid || '') : (isMtproto
+      ? Array.from((window.crypto || window.msCrypto).getRandomValues(new Uint8Array(16))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('')
+      : (typeof fapGenUUIDv4 === 'function' ? fapGenUUIDv4() : ''));
     var initialClientJson = c ? JSON.stringify({
       email: c.email || '',
       uuid: c.uuid || '',
@@ -1434,7 +1437,9 @@
     var body = '<div class="grid2">' +
       ibSelectHTML +
       '<label>Email / Client Name<div style="display:flex;gap:6px;margin-top:5px;"><input style="margin-top:0;" class="ltr" name="email" value="' + esc(c ? c.email : '') + '" required><button type="button" class="btn sec sm" id="genClientEmailBtn" title="Generate random username" style="flex-shrink:0;">Random</button></div></label>' +
-      '<label>UUID / Password<input class="ltr" name="uuid" value="' + esc(initialUuid) + '" placeholder="Client UUID"></label>' +
+      (isMtproto
+        ? '<label>Proxy Secret (32-char hex or ee...)<div style="display:flex;gap:6px;margin-top:5px;"><input style="margin-top:0;" class="ltr" name="uuid" value="' + esc(initialUuid) + '" placeholder="32-char hex or ee..."><button type="button" class="btn sec sm" style="flex-shrink:0;" data-action="mt-rand-secret">Random</button></div></label>'
+        : '<label>UUID / Password<input class="ltr" name="uuid" value="' + esc(initialUuid) + '" placeholder="Client UUID"></label>') +
       (!c ? '<label>Bulk Count<input class="ltr" name="bulk_count" type="number" min="1" max="200" value="1"></label>' :
         '<label>Subscription ID<input class="ltr" name="sub_id" value="' + esc(c.sub_id || '') + '"></label>') +
       '<label>Traffic Limit (GB)<input class="ltr" name="gb" type="number" min="0" step="0.1" placeholder="0 = Unlimited" value="' + gb + '">' +
