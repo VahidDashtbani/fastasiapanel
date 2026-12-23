@@ -165,10 +165,7 @@ func BuildLink(in store.Inbound, c store.Client, defaultHost string) string {
 		}
 		return fmt.Sprintf("hysteria2://%s@%s:%d?%s#%s", url.PathEscape(pass), host, targetPort, hq.Encode(), name)
 	case "mtproto", "tg", "telegram":
-		secret := o.MTProtoSecret
-		if secret == "" {
-			secret = c.UUID
-		}
+		secret := mtprotoSecret(o.MTProtoSecret, c.UUID)
 		return fmt.Sprintf("tg://proxy?server=%s&port=%d&secret=%s", url.QueryEscape(host), targetPort, url.QueryEscape(secret))
 	case "socks", "socks5":
 		user := c.Email
@@ -301,4 +298,23 @@ func parseHy2Obfs(raw json.RawMessage) (string, string) {
 		pass = m.ObfsP2
 	}
 	return strings.TrimSpace(m.Obfs), strings.TrimSpace(pass)
+}
+
+func mtprotoSecret(override, uuid string) string {
+	s := strings.ToLower(strings.TrimSpace(override))
+	if s == "" {
+		s = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(uuid), "-", ""))
+	}
+	if strings.HasPrefix(s, "ee") && len(s) >= 34 {
+		return s
+	}
+	if len(s) == 32 {
+		return s
+	}
+	// fallback: deterministic 32-char hex
+	var b [16]byte
+	for i := 0; i < len(s); i++ {
+		b[i%16] ^= s[i]
+	}
+	return fmt.Sprintf("%x", b)
 }
