@@ -1191,7 +1191,7 @@
       '<label class="span2" data-when="protocol=wireguard">Server Public Key<input class="ltr" name="wg_pub" readonly placeholder="Auto-derived from Private Key" value="' + esc(o.wg_public_key || '') + '"></label>' +
       '<div class="span2" data-when="protocol=wireguard"><button class="btn sec sm" type="button" id="genWgKeysBtn">Generate WireGuard Keys</button></div>' +
       '<label class="span2" data-when="protocol=hysteria2">Auth Password<input class="ltr" name="hy_auth" value="' + esc(o.hysteria_auth || '') + '"></label>' +
-      '<label class="span2" data-when="protocol=mtproto">Proxy Secret<div style="display:flex;gap:6px"><input class="ltr" style="flex:1" name="mt_secret" value="' + esc(o.mtproto_secret || '') + '" placeholder="32-char hex or ee..."><button type="button" class="btn ghost sm" id="fap-mt-rand-secret">Random</button></div></label>' +
+      '<label class="span2" data-when="protocol=mtproto">Proxy Secret<div style="display:flex;gap:8px;align-items:center"><input class="ltr" style="flex:1;min-width:0" name="mt_secret" value="' + esc(o.mtproto_secret || '') + '" placeholder="32-char hex or ee..."><button type="button" class="btn ghost sm" style="flex:0 0 auto;width:auto;min-width:auto;padding:6px 12px;margin:0;white-space:nowrap" onclick="var i=this.previousElementSibling;if(i){var a=new Uint8Array(16);(window.crypto||window.msCrypto).getRandomValues(a);i.value=Array.from(a).map(function(b){return b.toString(16).padStart(2,'0')}).join('');i.dispatchEvent(new Event('input',{bubbles:true}));}">Random</button></div></label>' +
       '<label data-when="protocol=dokodemo-door">Target Address<input class="ltr" name="doko_addr" placeholder="127.0.0.1 or 1.1.1.1" value="' + esc(o.doko_address || '') + '"></label>' +
       '<label data-when="protocol=dokodemo-door">Target Port<input class="ltr" name="doko_port" type="number" placeholder="53" value="' + esc(o.doko_port || '') + '"></label>' +
 
@@ -1251,19 +1251,7 @@
   function syncInboundForm(form) {
     var f = form.elements;
     var p = f.protocol.value;
-    
-    var mtRandBtn = document.getElementById('fap-mt-rand-secret');
-    if (mtRandBtn && !mtRandBtn._bound) {
-      mtRandBtn._bound = true;
-      mtRandBtn.addEventListener('click', function () {
-        var inp = f.mt_secret;
-        if (!inp) return;
-        var arr = new Uint8Array(16);
-        (window.crypto || window.msCrypto).getRandomValues(arr);
-        inp.value = Array.from(arr).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
-      });
-    }
-    if (p === 'wireguard' || p === 'mtproto' || p === 'socks' || p === 'http' || p === 'dokodemo-door') {
+        if (p === 'wireguard' || p === 'mtproto' || p === 'socks' || p === 'http' || p === 'dokodemo-door') {
       f.security.value = 'none';
     }
     if (f.security.value === 'reality') {
