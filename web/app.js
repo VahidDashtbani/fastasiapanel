@@ -1415,9 +1415,21 @@
     });
 
     var defaultFlow = c ? c.flow : ((targetIb && (targetIb.options || {}).security === 'reality') ? 'xtls-rprx-vision' : '');
-    var isMtproto = targetIb && String(targetIb.protocol || '').toLowerCase() === 'mtproto';
+    var selectedIb = targetIb;
+    if (!c && !ib && state.inbounds && state.inbounds.length) {
+      var mtIb = state.inbounds.find(function (item) {
+        return String(item.protocol || '').toLowerCase() === 'mtproto';
+      });
+      if (mtIb && !selectedIb) selectedIb = mtIb;
+    }
+    var isMtproto = selectedIb && String(selectedIb.protocol || '').toLowerCase() === 'mtproto';
+    var randHex32 = function () {
+      var a = new Uint8Array(16);
+      (window.crypto || window.msCrypto).getRandomValues(a);
+      return Array.from(a).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+    };
     var initialUuid = c ? (c.uuid || '') : (isMtproto
-      ? Array.from((window.crypto || window.msCrypto).getRandomValues(new Uint8Array(16))).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('')
+      ? randHex32()
       : (typeof fapGenUUIDv4 === 'function' ? fapGenUUIDv4() : ''));
     var mtSecretPreview = (c && c.uuid) ? String(c.uuid).replace(/-/g, '').toLowerCase() : '';
     var clientJsonObj = c ? {
@@ -1480,6 +1492,28 @@
         '</div>' : '') +
       '</div>';
 
+    setTimeout(function () {
+      var modalEl = document.querySelector('.modal:last-child, .modal-backdrop:last-child') || document;
+      var sel = modalEl.querySelector('select[name="inbound_id"]');
+      var uuidInp = modalEl.querySelector('input[name="uuid"]');
+      if (!sel || !uuidInp) return;
+      var lbl = uuidInp.closest('label');
+      var syncByInbound = function () {
+        var chosen = (state.inbounds || []).find(function (x) { return String(x.id) === String(sel.value); });
+        var mt = chosen && String(chosen.protocol || '').toLowerCase() === 'mtproto';
+        if (lbl) {
+          var txtNode = lbl.firstChild;
+          if (txtNode && txtNode.nodeType === 3) {
+            txtNode.textContent = mt ? 'Proxy Secret (32-char hex or ee...)' : 'UUID / Password';
+          }
+        }
+        if (mt && (!uuidInp.value || uuidInp.value.indexOf('-') !== -1)) {
+          uuidInp.value = randHex32();
+        }
+      };
+      sel.addEventListener('change', syncByInbound);
+      syncByInbound();
+    }, 0);
     var form = openModal(c ? 'Edit Client' : 'New Client', body, function (f, setErr) {
       var el = f.elements;
       var chosenIbId = el.inbound_id ? el.inbound_id.value : targetIb.id;
