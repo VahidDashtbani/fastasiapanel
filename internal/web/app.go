@@ -3087,7 +3087,7 @@ var xrayRestartMu sync.Mutex
 
 const (
 	processedEventsKey = "processed_sync_events"
-	maxProcessedEvents = 2000
+	maxProcessedEvents = 10000
 )
 
 func hasProcessedSyncEvent(s *store.State, id string) bool {

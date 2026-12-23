@@ -43,7 +43,7 @@ type outboxItem struct {
 
 const (
 	defaultQueuePath = "data/nodesync-outbox.json"
-	maxOutboxRetries = 100
+	maxOutboxRetries = 700
 	maxOutboxAgeSec  = 7 * 24 * 3600
 	maxOutboxItems   = 5000
 )
@@ -150,6 +150,8 @@ func (m *Manager) Broadcast(action string, payload map[string]any) {
 		m.mu.Unlock()
 		return
 	}
+	prev := make([]outboxItem, len(m.outbox))
+	copy(prev, m.outbox)
 	if len(m.outbox) >= maxOutboxItems {
 		log.Printf("nodesync: outbox at capacity (%d), dropping oldest item", maxOutboxItems)
 		m.outbox = m.outbox[1:]
@@ -162,7 +164,7 @@ func (m *Manager) Broadcast(action string, payload map[string]any) {
 	})
 	if err := m.saveOutboxLocked(); err != nil {
 		log.Printf("nodesync: failed to persist outbox (rolling back event %s): %v", ev.ID, err)
-		m.outbox = m.outbox[:len(m.outbox)-1]
+		m.outbox = prev
 		m.mu.Unlock()
 		return
 	}
@@ -322,9 +324,11 @@ func (m *Manager) processOutbox() {
 				nextOutbox = append(nextOutbox, it)
 			}
 		}
+		prev := m.outbox
 		m.outbox = nextOutbox
 		if err := m.saveOutboxLocked(); err != nil {
-			log.Printf("nodesync: failed to save outbox: %v", err)
+			log.Printf("nodesync: failed to save outbox (rolling back): %v", err)
+			m.outbox = prev
 		}
 		m.mu.Unlock()
 	}
