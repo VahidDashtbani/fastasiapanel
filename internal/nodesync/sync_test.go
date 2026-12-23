@@ -1,6 +1,7 @@
 package nodesync
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -159,5 +160,58 @@ func TestOutboxProcessRollback(t *testing.T) {
 
 	if m.QueueSize() != 1 {
 		t.Fatalf("expected processOutbox rollback to keep 1 item, got %d", m.QueueSize())
+	}
+}
+
+func TestOutboxDirSyncFailureAfterRenameDoesNotRollback(t *testing.T) {
+	dir := t.TempDir()
+	qp := filepath.Join(dir, "outbox.json")
+
+	origSyncDirFn := syncDirFn
+	syncDirFn = func(d *os.File) error {
+		return errors.New("injected dir sync error")
+	}
+	t.Cleanup(func() {
+		syncDirFn = origSyncDirFn
+	})
+
+	// 1) Verify Broadcast does NOT roll back and actually replaces the file on disk
+	m := newManagerWithoutWorker(qp)
+	m.SyncNodes([]Node{{ID: "n1", Name: "node1", Address: "http://127.0.0.1:1", APIKey: "k1", Enabled: true}})
+	m.Broadcast("reset_traffic", map[string]any{"id": "c-dir-sync"})
+
+	if m.QueueSize() != 1 {
+		t.Fatalf("expected Broadcast to keep 1 item after post-rename dir sync failure, got %d", m.QueueSize())
+	}
+	data, err := os.ReadFile(qp)
+	if err != nil {
+		t.Fatalf("expected renamed outbox file to exist, got err: %v", err)
+	}
+	if len(data) == 0 {
+		t.Fatalf("expected renamed outbox file to be non-empty")
+	}
+
+	// 2) Verify saveOutboxLocked returns sentinel errDirSyncAfterRename
+	m.mu.Lock()
+	err = m.saveOutboxLocked()
+	m.mu.Unlock()
+	if !errors.Is(err, errDirSyncAfterRename) {
+		t.Fatalf("expected errDirSyncAfterRename, got: %v", err)
+	}
+
+	// 3) Verify processOutbox does NOT roll back after post-rename dir sync failure
+	m2 := newManagerWithoutWorker(qp)
+	m2.mu.Lock()
+	m2.outbox = []outboxItem{
+		{
+			Event:   Event{ID: "ev-dir-proc", Action: "reset_traffic", Time: time.Now().Unix()},
+			Pending: []string{"missing-node"},
+		},
+	}
+	m2.mu.Unlock()
+	m2.processOutbox()
+
+	if m2.QueueSize() != 0 {
+		t.Fatalf("expected processOutbox to keep committed empty queue after post-rename dir sync failure, got %d", m2.QueueSize())
 	}
 }

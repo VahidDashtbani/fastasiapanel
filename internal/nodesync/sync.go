@@ -41,6 +41,8 @@ type outboxItem struct {
 	NextRetry int64    `json:"next_retry"`
 }
 
+var syncDirFn = func(d *os.File) error { return d.Sync() }
+
 var errDirSyncAfterRename = errors.New("outbox committed by rename, but directory sync failed")
 
 const (
@@ -216,10 +218,19 @@ func (m *Manager) saveOutboxLocked() error {
 	if err != nil {
 		return err
 	}
-	if _, err := f.Write(data); err != nil {
+	if err := f.Chmod(0o600); err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmp)
 		return err
+	}
+	if n, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	} else if n != len(data) {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return io.ErrShortWrite
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
@@ -240,7 +251,7 @@ func (m *Manager) saveOutboxLocked() error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := d.Sync(); err != nil {
+	if err := syncDirFn(d); err != nil {
 		_ = d.Close()
 		return fmt.Errorf("%w: %v", errDirSyncAfterRename, err)
 	}
