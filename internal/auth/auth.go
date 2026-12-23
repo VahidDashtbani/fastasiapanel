@@ -180,6 +180,7 @@ func (m *Manager) Login(w http.ResponseWriter, r *http.Request, user, pass strin
 		Name: cookieName, Value: token, Path: m.path, HttpOnly: true, Secure: m.secure,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds()),
 	})
+	SetCSRFCookie(w, m.path, m.secure, GenerateCSRFToken())
 	return nil
 }
 
@@ -190,6 +191,7 @@ func (m *Manager) Logout(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: "", Path: m.path, HttpOnly: true, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: CSRFCookieName, Value: "", Path: m.path, HttpOnly: false, Secure: m.secure, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 }
 
 func (m *Manager) Authed(r *http.Request) bool {

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -43,10 +44,14 @@ type App struct {
 	started time.Time
 }
 
+var errNoMigration = errors.New("no migration needed")
+
 func New(cfg config.Config, st *store.Store, au *auth.Manager, xr *xray.Manager, assets fs.FS, version string) *App {
 	app := &App{cfg: cfg, st: st, au: au, xr: xr, assets: assets, version: version, started: time.Now()}
 	_ = app.st.Update(func(s *store.State) error {
-		store.MigrateAPITokens(s)
+		if !store.MigrateAPITokens(s) {
+			return errNoMigration
+		}
 		return nil
 	})
 	app.startTelegramBot()
@@ -230,14 +235,28 @@ func (a *App) protect(scope string, next http.HandlerFunc) http.HandlerFunc {
 			fail(w, http.StatusUnauthorized, "invalid or insufficient token scope")
 			return
 		}
-		a.au.Require(next)(w, r)
+		a.au.Require(func(w http.ResponseWriter, r *http.Request) {
+			if !auth.VerifyCSRF(r) {
+				fail(w, http.StatusForbidden, "invalid or missing CSRF token")
+				return
+			}
+			next(w, r)
+		})(w, r)
 	}
 }
 
 func (a *App) Handler() http.Handler {
 	mux := http.NewServeMux()
 	b := a.cfg.BasePath
-	req := a.au.Require
+	req := func(next http.HandlerFunc) http.HandlerFunc {
+		return a.au.Require(func(w http.ResponseWriter, r *http.Request) {
+			if !auth.VerifyCSRF(r) {
+				fail(w, http.StatusForbidden, "invalid or missing CSRF token")
+				return
+			}
+			next(w, r)
+		})
+	}
 
 	mux.HandleFunc("GET "+b+"/{$}", a.index)
 	mux.HandleFunc("GET "+b+"/dashboard", a.index)
@@ -255,7 +274,6 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET "+b+"/static/style.css", a.asset("style.css", "text/css; charset=utf-8"))
 	mux.HandleFunc("GET "+b+"/sub/{subId}", a.subscription)
 	mux.HandleFunc("GET "+b+"/sub/{subId}/wg.conf", a.subscriptionWGConf)
-	mux.HandleFunc("GET "+b+"/sub/qr", a.apiQR)
 	mux.HandleFunc("GET "+b+"/api/qr", req(a.apiQR))
 
 	mux.HandleFunc("POST "+b+"/api/login", a.login)
@@ -991,7 +1009,7 @@ func validateClient(req *clientReq) error {
 	if req.Email == "" || len(req.Email) > 64 {
 		return errors.New("email must be 1 to 64 characters")
 	}
-	if strings.ContainsAny(req.Email, " \t\r\n>#/?") {
+	if !regexp.MustCompile(`^[A-Za-z0-9._@+-]{1,64}$`).MatchString(req.Email) {
 		return errors.New("email must not contain spaces or the characters > # / ?")
 	}
 	if req.TotalBytes < 0 {
@@ -2427,7 +2445,20 @@ func (a *App) updateGeoData(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) backup(w http.ResponseWriter, r *http.Request) {
 	st := a.st.Snapshot()
-	delete(st.Settings, "admin_hash")
+	for k := range st.Settings {
+		lk := strings.ToLower(k)
+		if k == "admin_hash" || strings.Contains(lk, "token") || strings.Contains(lk, "secret") || strings.Contains(lk, "password") || strings.Contains(lk, "private_key") {
+			delete(st.Settings, k)
+		}
+	}
+	st.APITokens = nil
+	for i := range st.Nodes {
+		st.Nodes[i].Token = ""
+	}
+	for i := range st.Inbounds {
+		st.Inbounds[i].StreamSettings = scrubJSONKey(st.Inbounds[i].StreamSettings, "privateKey")
+		st.Inbounds[i].Raw = scrubJSONKey(st.Inbounds[i].Raw, "privateKey")
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", `attachment; filename="fastasiapanel-backup.json"`)
 	enc := json.NewEncoder(w)
@@ -2436,21 +2467,41 @@ func (a *App) backup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) restore(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 10<<20) // 10MB limit
 	var incoming store.State
-	if !decode(w, r, &incoming) {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&incoming); err != nil {
+		fail(w, http.StatusBadRequest, "invalid backup JSON structure: "+err.Error())
 		return
 	}
+	// Basic structural validation: reject completely empty or malformed payloads
+	if incoming.Settings == nil && len(incoming.Inbounds) == 0 && len(incoming.Clients) == 0 && len(incoming.Nodes) == 0 {
+		fail(w, http.StatusBadRequest, "backup file is empty or missing required state fields")
+		return
+	}
+	for _, ib := range incoming.Inbounds {
+		if ib.ID == "" || ib.Port <= 0 || ib.Port > 65535 {
+			fail(w, http.StatusBadRequest, "invalid inbound entry in backup")
+			return
+		}
+	}
 	err := a.st.Update(func(cur *store.State) error {
-		adminHash := cur.Settings["admin_hash"]
-		adminUser := cur.Settings["admin_user"]
 		if incoming.Settings == nil {
 			incoming.Settings = map[string]string{}
 		}
-		if adminHash != "" {
-			incoming.Settings["admin_hash"] = adminHash
+		// Preserve existing admin credentials & scrubbed secrets if missing from backup
+		for k, v := range cur.Settings {
+			lk := strings.ToLower(k)
+			isSecret := k == "admin_hash" || k == "admin_user" ||
+				strings.Contains(lk, "token") || strings.Contains(lk, "secret") ||
+				strings.Contains(lk, "password") || strings.Contains(lk, "private_key")
+			if isSecret && incoming.Settings[k] == "" && v != "" {
+				incoming.Settings[k] = v
+			}
 		}
-		if adminUser != "" {
-			incoming.Settings["admin_user"] = adminUser
+		if len(incoming.APITokens) == 0 && len(cur.APITokens) > 0 {
+			incoming.APITokens = cur.APITokens
 		}
 		*cur = incoming
 		return nil
@@ -2518,15 +2569,36 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	secret := strings.TrimSpace(r.Header.Get("X-API-Key"))
-	if secret == "" {
-		if authHdr := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(strings.ToLower(authHdr), "bearer ") {
-			secret = strings.TrimSpace(authHdr[7:])
+	st := a.st.Snapshot()
+	var secrets []string
+	if s := strings.TrimSpace(st.Settings["node_sync_secret"]); s != "" {
+		secrets = append(secrets, s)
+	}
+	for _, n := range st.Nodes {
+		if t := strings.TrimSpace(n.Token); t != "" {
+			secrets = append(secrets, t)
 		}
 	}
-	if err := nodesync.VerifyRequest(secret, r.Header.Get(nodesync.HeaderTimestamp), r.Header.Get(nodesync.HeaderSignature), rawBody); err != nil {
+	if len(secrets) == 0 {
 		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "sync auth failed: " + err.Error()})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "sync auth failed: no server-side node secret configured"})
+		return
+	}
+	tsHdr := r.Header.Get(nodesync.HeaderTimestamp)
+	sigHdr := r.Header.Get(nodesync.HeaderSignature)
+	verified := false
+	var lastErr error
+	for _, sec := range secrets {
+		if err := nodesync.VerifyRequest(sec, tsHdr, sigHdr, rawBody); err == nil {
+			verified = true
+			break
+		} else {
+			lastErr = err
+		}
+	}
+	if !verified {
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "sync auth failed: " + lastErr.Error()})
 		return
 	}
 
@@ -2542,18 +2614,31 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 
 var globalLoginLimiter = auth.NewLoginLimiter(5, 5*time.Minute, 15*time.Minute)
 
+func isTrustedProxy(ipStr string) bool {
+	ip := net.ParseIP(ipStr)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate()
+}
+
 func clientIP(r *http.Request) string {
-	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
-		return strings.TrimSpace(strings.Split(xff, ",")[0])
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
 	}
-	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
-		return xri
+	host = strings.Trim(host, "[]")
+	if isTrustedProxy(host) {
+		if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+			if first := strings.TrimSpace(strings.Split(xff, ",")[0]); net.ParseIP(first) != nil {
+				return first
+			}
+		}
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" && net.ParseIP(xri) != nil {
+			return xri
+		}
 	}
-	host := r.RemoteAddr
-	if idx := strings.LastIndex(host, ":"); idx != -1 {
-		host = host[:idx]
-	}
-	return strings.Trim(host, "[]")
+	return host
 }
 
 // hotAddClient attempts to add a single client via Xray HandlerService API (no downtime).
@@ -2572,4 +2657,45 @@ func (a *App) hotRemoveClient(inboundTag, email string) error {
 		return nil
 	}
 	return a.xr.Restart()
+}
+
+func scrubJSONKey(raw json.RawMessage, target string) json.RawMessage {
+	if len(raw) == 0 {
+		return raw
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return raw
+	}
+	if !deleteKeyRecursive(v, target) {
+		return raw
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return raw
+	}
+	return out
+}
+
+func deleteKeyRecursive(v any, target string) bool {
+	changed := false
+	switch t := v.(type) {
+	case map[string]any:
+		if _, ok := t[target]; ok {
+			delete(t, target)
+			changed = true
+		}
+		for _, child := range t {
+			if deleteKeyRecursive(child, target) {
+				changed = true
+			}
+		}
+	case []any:
+		for _, child := range t {
+			if deleteKeyRecursive(child, target) {
+				changed = true
+			}
+		}
+	}
+	return changed
 }

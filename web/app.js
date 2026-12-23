@@ -2086,9 +2086,8 @@ function renderRouting() {
         html += '<div style="overflow-x:auto"><table><thead><tr><th>Name</th><th>Scope</th><th>Token</th><th>Actions</th></tr></thead><tbody>';
         state.tokens.forEach(function (t) {
           html += '<tr><td><b>' + esc(t.name) + '</b></td><td><span class="tag soft">' + esc(t.scope) + '</span></td>' +
-            '<td class="ltr"><code>' + esc(t.token.slice(0, 14)) + '...</code></td>' +
+            '<td><span class="muted">Hidden (hashed)</span></td>' +
             '<td><div class="row-actions">' +
-            '<button class="icon-btn" data-act="copy-tok" data-tok="' + esc(t.token) + '">Copy Token</button>' +
             '<button class="icon-btn danger" data-act="del-tok" data-tid="' + esc(t.id) + '">Revoke</button>' +
             '</div></td></tr>';
         });
@@ -2137,6 +2136,11 @@ function renderRouting() {
         copy(res.token);
         toast('Token created and copied');
         renderNodes();
+        var showBody = '<div class="form-grid">' +
+          '<p class="muted" style="margin:0">Copy this API token now. For security, it will <b>not</b> be shown again.</p>' +
+          '<label>Raw API Token<textarea class="ltr" readonly rows="3" style="font-family:monospace;word-break:break-all">' + esc(res.token) + '</textarea></label>' +
+          '</div>';
+        openModal('API Token Created', showBody, function () { closeModal(); });
       }).catch(function (e) { setErr(e.message); });
     });
   }
