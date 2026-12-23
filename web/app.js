@@ -1191,7 +1191,7 @@
       '<label class="span2" data-when="protocol=wireguard">Server Public Key<input class="ltr" name="wg_pub" readonly placeholder="Auto-derived from Private Key" value="' + esc(o.wg_public_key || '') + '"></label>' +
       '<div class="span2" data-when="protocol=wireguard"><button class="btn sec sm" type="button" id="genWgKeysBtn">Generate WireGuard Keys</button></div>' +
       '<label class="span2" data-when="protocol=hysteria2">Auth Password<input class="ltr" name="hy_auth" value="' + esc(o.hysteria_auth || '') + '"></label>' +
-      '<label class="span2" data-when="protocol=mtproto">Proxy Secret<div style="display:flex;gap:8px;align-items:center"><input class="ltr" style="flex:1;min-width:0" name="mt_secret" value="' + esc(o.mtproto_secret || '') + '" placeholder="32-char hex or ee..."><button type="button" class="btn ghost sm" style="flex:0 0 auto;width:auto;min-width:auto;padding:6px 12px;margin:0;white-space:nowrap" onclick="var i=this.previousElementSibling;if(i){var a=new Uint8Array(16);(window.crypto||window.msCrypto).getRandomValues(a);i.value=Array.from(a).map(function(b){return b.toString(16).padStart(2,'0')}).join('');i.dispatchEvent(new Event('input',{bubbles:true}));}">Random</button></div></label>' +
+      '<label class="span2" data-when="protocol=mtproto">Proxy Secret<div style="display:flex;gap:8px;align-items:center"><input class="ltr" style="flex:1;min-width:0" name="mt_secret" value="' + esc(o.mtproto_secret || '') + '" placeholder="32-char hex or ee..."><button type="button" class="btn ghost sm" style="flex:0 0 auto;width:auto;min-width:auto;padding:6px 12px;margin:0;white-space:nowrap" data-action="mt-rand-secret">Random</button></div></label>' +
       '<label data-when="protocol=dokodemo-door">Target Address<input class="ltr" name="doko_addr" placeholder="127.0.0.1 or 1.1.1.1" value="' + esc(o.doko_address || '') + '"></label>' +
       '<label data-when="protocol=dokodemo-door">Target Port<input class="ltr" name="doko_port" type="number" placeholder="53" value="' + esc(o.doko_port || '') + '"></label>' +
 
@@ -5577,3 +5577,14 @@ function fapMakeScannableQR(text, sizePx) {
     side.querySelectorAll('button[data-page]').forEach(b => b.addEventListener('click', close));
   }
 })();
+
+document.addEventListener('click', function (e) {
+  var btn = e.target && e.target.closest ? e.target.closest('[data-action="mt-rand-secret"]') : null;
+  if (!btn) return;
+  var inp = btn.previousElementSibling;
+  if (!inp) return;
+  var a = new Uint8Array(16);
+  (window.crypto || window.msCrypto).getRandomValues(a);
+  inp.value = Array.from(a).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+});
