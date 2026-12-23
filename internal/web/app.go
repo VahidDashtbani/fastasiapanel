@@ -289,7 +289,7 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("POST "+b+"/api/selfheal", req(a.saveSelfHeal))
 	mux.HandleFunc("GET "+b+"/api/nodes/sync/status", a.protect("system:read", a.getNodeSyncStatus))
 	mux.HandleFunc("POST "+b+"/api/nodes/sync/broadcast", req(a.broadcastNodeSync))
-	mux.HandleFunc("POST "+b+"/api/nodes/sync/receive", req(a.receiveNodeSync))
+	mux.HandleFunc("POST "+b+"/api/nodes/sync/receive", a.receiveNodeSync)
 
 	mux.HandleFunc("GET "+b+"/api/inbounds", a.protect("inbounds:read", a.listInbounds))
 	mux.HandleFunc("POST "+b+"/api/inbounds", a.protect("inbounds:write", a.createInbound))
@@ -648,7 +648,7 @@ func (a *App) login(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	switch err := a.au.Login(w, r, req.Username, req.Password); {
+	switch err := a.au.LoginWithIP(w, r, req.Username, req.Password, clientIP(r)); {
 	case errors.Is(err, auth.ErrLocked):
 		fail(w, http.StatusTooManyRequests, err.Error())
 	case errors.Is(err, auth.ErrBadLogin):
@@ -2475,16 +2475,62 @@ func (a *App) restore(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "invalid backup JSON structure: "+err.Error())
 		return
 	}
+	// Reject trailing data after the main JSON object
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		fail(w, http.StatusBadRequest, "backup file contains unexpected trailing data after JSON")
+		return
+	}
 	// Basic structural validation: reject completely empty or malformed payloads
 	if incoming.Settings == nil && len(incoming.Inbounds) == 0 && len(incoming.Clients) == 0 && len(incoming.Nodes) == 0 {
 		fail(w, http.StatusBadRequest, "backup file is empty or missing required state fields")
 		return
 	}
+	inboundIDs := make(map[string]bool, len(incoming.Inbounds))
+	inboundPorts := make(map[int]bool, len(incoming.Inbounds))
 	for _, ib := range incoming.Inbounds {
 		if ib.ID == "" || ib.Port <= 0 || ib.Port > 65535 {
 			fail(w, http.StatusBadRequest, "invalid inbound entry in backup")
 			return
 		}
+		if inboundIDs[ib.ID] {
+			fail(w, http.StatusBadRequest, "duplicate inbound ID in backup: "+ib.ID)
+			return
+		}
+		if inboundPorts[ib.Port] {
+			fail(w, http.StatusBadRequest, "duplicate inbound port in backup")
+			return
+		}
+		inboundIDs[ib.ID] = true
+		inboundPorts[ib.Port] = true
+	}
+	clientIDs := make(map[string]bool, len(incoming.Clients))
+	for _, c := range incoming.Clients {
+		if c.ID == "" {
+			fail(w, http.StatusBadRequest, "client entry missing ID in backup")
+			return
+		}
+		if clientIDs[c.ID] {
+			fail(w, http.StatusBadRequest, "duplicate client ID in backup: "+c.ID)
+			return
+		}
+		clientIDs[c.ID] = true
+		if c.InboundID != "" && !inboundIDs[c.InboundID] {
+			fail(w, http.StatusBadRequest, "client references unknown inbound ID: "+c.InboundID)
+			return
+		}
+	}
+	nodeIDs := make(map[string]bool, len(incoming.Nodes))
+	for _, n := range incoming.Nodes {
+		if n.ID == "" {
+			fail(w, http.StatusBadRequest, "node entry missing ID in backup")
+			return
+		}
+		if nodeIDs[n.ID] {
+			fail(w, http.StatusBadRequest, "duplicate node ID in backup: "+n.ID)
+			return
+		}
+		nodeIDs[n.ID] = true
 	}
 	err := a.st.Update(func(cur *store.State) error {
 		if incoming.Settings == nil {
@@ -2608,18 +2654,153 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid json"})
 		return
 	}
-	// Verified & fresh event. Apply ev.Action to local DB & Xray here.
-	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "action": ev.Action})
+	payloadBytes, _ := json.Marshal(ev.Payload)
+	var applyErr error
+	needReload := false
+
+	switch ev.Action {
+	case "upsert_client":
+		var c store.Client
+		if err := json.Unmarshal(payloadBytes, &c); err != nil || c.ID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid client payload"})
+			return
+		}
+		applyErr = a.st.Update(func(s *store.State) error {
+			for i := range s.Clients {
+				if s.Clients[i].ID == c.ID {
+					s.Clients[i] = c
+					needReload = true
+					return nil
+				}
+			}
+			s.Clients = append(s.Clients, c)
+			needReload = true
+			return nil
+		})
+	case "delete_client":
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(payloadBytes, &req); err != nil || req.ID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid delete_client payload"})
+			return
+		}
+		applyErr = a.st.Update(func(s *store.State) error {
+			kept := s.Clients[:0]
+			for _, c := range s.Clients {
+				if c.ID == req.ID {
+					needReload = true
+					continue
+				}
+				kept = append(kept, c)
+			}
+			s.Clients = kept
+			return nil
+		})
+	case "ban_client":
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(payloadBytes, &req); err != nil || req.ID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid ban_client payload"})
+			return
+		}
+		applyErr = a.st.Update(func(s *store.State) error {
+			for i := range s.Clients {
+				if s.Clients[i].ID == req.ID {
+					s.Clients[i].Enable = false
+					needReload = true
+					break
+				}
+			}
+			return nil
+		})
+	case "reset_traffic":
+		var req struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(payloadBytes, &req); err != nil || req.ID == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid reset_traffic payload"})
+			return
+		}
+		applyErr = a.st.Update(func(s *store.State) error {
+			for i := range s.Clients {
+				if s.Clients[i].ID == req.ID {
+					s.Clients[i].Up = 0
+					s.Clients[i].Down = 0
+					break
+				}
+			}
+			return nil
+		})
+	case "sync_inbound":
+		var ib store.Inbound
+		if err := json.Unmarshal(payloadBytes, &ib); err != nil || ib.ID == "" || ib.Port <= 0 || ib.Port > 65535 {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid sync_inbound payload"})
+			return
+		}
+		applyErr = a.st.Update(func(s *store.State) error {
+			for i := range s.Inbounds {
+				if s.Inbounds[i].ID == ib.ID {
+					s.Inbounds[i] = ib
+					needReload = true
+					return nil
+				}
+			}
+			s.Inbounds = append(s.Inbounds, ib)
+			needReload = true
+			return nil
+		})
+	default:
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "unknown sync action: " + ev.Action})
+		return
+	}
+
+	if applyErr != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "failed to apply sync event: " + applyErr.Error()})
+		return
+	}
+	if needReload {
+		_ = a.xr.Restart()
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "action": ev.Action, "reloaded": needReload})
 }
 
 var globalLoginLimiter = auth.NewLoginLimiter(5, 5*time.Minute, 15*time.Minute)
 
 func isTrustedProxy(ipStr string) bool {
-	ip := net.ParseIP(ipStr)
+	ip := net.ParseIP(strings.TrimSpace(ipStr))
 	if ip == nil {
 		return false
 	}
-	return ip.IsLoopback() || ip.IsPrivate()
+	if ip.IsLoopback() {
+		return true
+	}
+	raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES"))
+	if raw == "" {
+		return false
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		if strings.Contains(entry, "/") {
+			if _, cidr, err := net.ParseCIDR(entry); err == nil && cidr.Contains(ip) {
+				return true
+			}
+		} else if allowed := net.ParseIP(entry); allowed != nil && allowed.Equal(ip) {
+			return true
+		}
+	}
+	return false
 }
 
 func clientIP(r *http.Request) string {

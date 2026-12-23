@@ -149,7 +149,13 @@ func (m *Manager) pruneLocked(now time.Time) {
 }
 
 func (m *Manager) Login(w http.ResponseWriter, r *http.Request, user, pass string) error {
-	ip := clientIP(r)
+	return m.LoginWithIP(w, r, user, pass, clientIP(r))
+}
+
+func (m *Manager) LoginWithIP(w http.ResponseWriter, r *http.Request, user, pass, ip string) error {
+	if ip == "" {
+		ip = clientIP(r)
+	}
 	now := time.Now()
 	m.mu.Lock()
 	if a := m.attempts[ip]; a != nil && now.Before(a.until) {
