@@ -43,7 +43,7 @@ type outboxItem struct {
 
 const (
 	defaultQueuePath = "data/nodesync-outbox.json"
-	maxOutboxRetries = 10
+	maxOutboxRetries = 100
 	maxOutboxAgeSec  = 7 * 24 * 3600
 	maxOutboxItems   = 5000
 )
@@ -59,10 +59,14 @@ type Manager struct {
 	once      sync.Once
 }
 
-func NewManager(_ ...string) *Manager {
+func NewManager(queuePath ...string) *Manager {
+	qp := defaultQueuePath
+	if len(queuePath) > 0 && strings.TrimSpace(queuePath[0]) != "" {
+		qp = strings.TrimSpace(queuePath[0])
+	}
 	m := &Manager{
 		nodes:     make(map[string]*Node),
-		queuePath: defaultQueuePath,
+		queuePath: qp,
 		wake:      make(chan struct{}, 1),
 		client: &http.Client{
 			Timeout: 10 * time.Second,
@@ -157,7 +161,10 @@ func (m *Manager) Broadcast(action string, payload map[string]any) {
 		NextRetry: 0,
 	})
 	if err := m.saveOutboxLocked(); err != nil {
-		log.Printf("nodesync: failed to persist outbox: %v", err)
+		log.Printf("nodesync: failed to persist outbox (rolling back event %s): %v", ev.ID, err)
+		m.outbox = m.outbox[:len(m.outbox)-1]
+		m.mu.Unlock()
+		return
 	}
 	m.mu.Unlock()
 

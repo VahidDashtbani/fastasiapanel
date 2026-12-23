@@ -2698,34 +2698,46 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applyErr = a.st.Update(func(s *store.State) error {
-			if c.InboundID != "" {
-				foundIB := false
-				for _, ib := range s.Inbounds {
-					if ib.ID == c.InboundID {
-						foundIB = true
-						break
+			if evID != "" && hasProcessedSyncEvent(s, evID) {
+				return errDuplicateSyncEvent
+			}
+			err := func() error {
+				if c.InboundID != "" {
+					foundIB := false
+					for _, ib := range s.Inbounds {
+						if ib.ID == c.InboundID {
+							foundIB = true
+							break
+						}
+					}
+					if !foundIB {
+						return errors.New("unknown inbound_id for client: " + c.InboundID)
 					}
 				}
-				if !foundIB {
-					return errors.New("unknown inbound_id for client: " + c.InboundID)
-				}
-			}
-			if c.Email != "" {
-				for _, existing := range s.Clients {
-					if existing.ID != c.ID && strings.EqualFold(existing.Email, c.Email) {
-						return errors.New("duplicate client email: " + c.Email)
+				if c.Email != "" {
+					for _, existing := range s.Clients {
+						if existing.ID != c.ID && strings.EqualFold(existing.Email, c.Email) {
+							return errors.New("duplicate client email: " + c.Email)
+						}
 					}
 				}
-			}
-			for i := range s.Clients {
-				if s.Clients[i].ID == c.ID {
-					s.Clients[i] = c
-					needReload = true
-					return nil
+				for i := range s.Clients {
+					if s.Clients[i].ID == c.ID {
+						s.Clients[i] = c
+						needReload = true
+						return nil
+					}
 				}
+				s.Clients = append(s.Clients, c)
+				needReload = true
+				return nil
+			}()
+			if err != nil {
+				return err
 			}
-			s.Clients = append(s.Clients, c)
-			needReload = true
+			if evID != "" {
+				markProcessedSyncEvent(s, evID)
+			}
 			return nil
 		})
 	case "delete_client":
@@ -2738,15 +2750,27 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applyErr = a.st.Update(func(s *store.State) error {
-			kept := s.Clients[:0]
-			for _, c := range s.Clients {
-				if c.ID == req.ID {
-					needReload = true
-					continue
-				}
-				kept = append(kept, c)
+			if evID != "" && hasProcessedSyncEvent(s, evID) {
+				return errDuplicateSyncEvent
 			}
-			s.Clients = kept
+			err := func() error {
+				kept := s.Clients[:0]
+				for _, c := range s.Clients {
+					if c.ID == req.ID {
+						needReload = true
+						continue
+					}
+					kept = append(kept, c)
+				}
+				s.Clients = kept
+				return nil
+			}()
+			if err != nil {
+				return err
+			}
+			if evID != "" {
+				markProcessedSyncEvent(s, evID)
+			}
 			return nil
 		})
 	case "ban_client":
@@ -2759,12 +2783,24 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applyErr = a.st.Update(func(s *store.State) error {
-			for i := range s.Clients {
-				if s.Clients[i].ID == req.ID {
-					s.Clients[i].Enable = false
-					needReload = true
-					break
+			if evID != "" && hasProcessedSyncEvent(s, evID) {
+				return errDuplicateSyncEvent
+			}
+			err := func() error {
+				for i := range s.Clients {
+					if s.Clients[i].ID == req.ID {
+						s.Clients[i].Enable = false
+						needReload = true
+						break
+					}
 				}
+				return nil
+			}()
+			if err != nil {
+				return err
+			}
+			if evID != "" {
+				markProcessedSyncEvent(s, evID)
 			}
 			return nil
 		})
@@ -2778,12 +2814,24 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applyErr = a.st.Update(func(s *store.State) error {
-			for i := range s.Clients {
-				if s.Clients[i].ID == req.ID {
-					s.Clients[i].Up = 0
-					s.Clients[i].Down = 0
-					break
+			if evID != "" && hasProcessedSyncEvent(s, evID) {
+				return errDuplicateSyncEvent
+			}
+			err := func() error {
+				for i := range s.Clients {
+					if s.Clients[i].ID == req.ID {
+						s.Clients[i].Up = 0
+						s.Clients[i].Down = 0
+						break
+					}
 				}
+				return nil
+			}()
+			if err != nil {
+				return err
+			}
+			if evID != "" {
+				markProcessedSyncEvent(s, evID)
 			}
 			return nil
 		})
@@ -2795,20 +2843,32 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		applyErr = a.st.Update(func(s *store.State) error {
-			for _, existing := range s.Inbounds {
-				if existing.ID != ib.ID && existing.Port == ib.Port {
-					return errors.New("inbound port already in use")
-				}
+			if evID != "" && hasProcessedSyncEvent(s, evID) {
+				return errDuplicateSyncEvent
 			}
-			for i := range s.Inbounds {
-				if s.Inbounds[i].ID == ib.ID {
-					s.Inbounds[i] = ib
-					needReload = true
-					return nil
+			err := func() error {
+				for _, existing := range s.Inbounds {
+					if existing.ID != ib.ID && existing.Port == ib.Port {
+						return errors.New("inbound port already in use")
+					}
 				}
+				for i := range s.Inbounds {
+					if s.Inbounds[i].ID == ib.ID {
+						s.Inbounds[i] = ib
+						needReload = true
+						return nil
+					}
+				}
+				s.Inbounds = append(s.Inbounds, ib)
+				needReload = true
+				return nil
+			}()
+			if err != nil {
+				return err
 			}
-			s.Inbounds = append(s.Inbounds, ib)
-			needReload = true
+			if evID != "" {
+				markProcessedSyncEvent(s, evID)
+			}
 			return nil
 		})
 	default:
@@ -2828,9 +2888,7 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if needReload {
-		xrayRestartMu.Lock()
 		rErr := a.restartXraySafely()
-		xrayRestartMu.Unlock()
 		if rErr != nil {
 			err := rErr
 			if uerr := a.st.Update(func(s *store.State) error {
@@ -2986,9 +3044,7 @@ func (a *App) startPendingReloadWorker() {
 			if a.st.Setting("pending_reload") != "true" {
 				continue
 			}
-			xrayRestartMu.Lock()
 			err := a.restartXraySafely()
-			xrayRestartMu.Unlock()
 			if err != nil {
 				log.Printf("pending_reload retry failed: %v", err)
 				continue
