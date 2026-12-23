@@ -1,10 +1,10 @@
 package web
 
 import (
-	"fastasiapanel/internal/nodesync"
-	"fastasiapanel/internal/selfheal"
 	"encoding/json"
 	"errors"
+	"fastasiapanel/internal/nodesync"
+	"fastasiapanel/internal/selfheal"
 	"fmt"
 	"github.com/skip2/go-qrcode"
 	"io"
@@ -2255,7 +2255,7 @@ func (a *App) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item := store.APIToken{
-		ID: id, Name: req.Name, Token: tok, Scope: req.Scope, ExpiresAt: req.ExpiresAt,
+		ID: id, Name: req.Name, Token: store.HashAPIToken(tok), Scope: req.Scope, ExpiresAt: req.ExpiresAt,
 	}
 	err = a.st.Update(func(s *store.State) error {
 		s.APITokens = append(s.APITokens, item)
@@ -2265,7 +2265,9 @@ func (a *App) createToken(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	reply(w, http.StatusCreated, item)
+	resp := item
+	resp.Token = tok
+	reply(w, http.StatusCreated, resp)
 }
 
 func (a *App) deleteToken(w http.ResponseWriter, r *http.Request) {
@@ -2311,7 +2313,7 @@ func (a *App) getXrayLogs(w http.ResponseWriter, r *http.Request) {
 	level := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("level")))
 	query := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 
-	_ = os.MkdirAll("data", 0o755)
+	_ = os.MkdirAll("data", 0o700)
 	file := "data/xray-error.log"
 	if logType == "access" {
 		file = "data/xray-access.log"
@@ -2371,7 +2373,7 @@ func (a *App) getXrayLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func downloadFile(urlStr, dest string) error {
-	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 		return err
 	}
 	client := &http.Client{Timeout: 45 * time.Second}
@@ -2448,7 +2450,6 @@ func (a *App) restore(w http.ResponseWriter, r *http.Request) {
 	a.finish(w, err, map[string]bool{"ok": true})
 }
 
-
 var globalSelfHeal = selfheal.NewManager("data/selfheal.json")
 
 func (a *App) getSelfHeal(w http.ResponseWriter, r *http.Request) {
@@ -2473,7 +2474,6 @@ func (a *App) saveSelfHeal(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "config": cfg})
 }
-
 
 var globalNodeSync = nodesync.NewManager("data/nodesync.json")
 

@@ -150,19 +150,7 @@
   </div>
 </div>
 
-<script>
-(function(){
-  const side = document.getElementById('sidebar');
-  const backdrop = document.getElementById('sideBackdrop');
-  const btn = document.getElementById('mobMenuBtn');
-  if (btn && side && backdrop) {
-    const close = () => { side.classList.remove('open'); backdrop.classList.remove('open'); };
-    btn.addEventListener('click', () => { side.classList.toggle('open'); backdrop.classList.toggle('open'); });
-    backdrop.addEventListener('click', close);
-    side.querySelectorAll('button[data-page]').forEach(b => b.addEventListener('click', close));
-  }
-})();
-</script>
-<script src="static/app.js?v=1.1.26"></script>
+
+<script src="static/app.js?v=1.1.28"></script>
 </body>
 </html>

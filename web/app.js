@@ -5553,3 +5553,17 @@ function fapMakeScannableQR(text, sizePx) {
     }
   });
 })();
+
+
+/* === FAP_MOBILE_MENU (moved from index.html for CSP) === */
+(function(){
+  const side = document.getElementById('sidebar');
+  const backdrop = document.getElementById('sideBackdrop');
+  const btn = document.getElementById('mobMenuBtn');
+  if (btn && side && backdrop) {
+    const close = () => { side.classList.remove('open'); backdrop.classList.remove('open'); };
+    btn.addEventListener('click', () => { side.classList.toggle('open'); backdrop.classList.toggle('open'); });
+    backdrop.addEventListener('click', close);
+    side.querySelectorAll('button[data-page]').forEach(b => b.addEventListener('click', close));
+  }
+})();

@@ -1,10 +1,10 @@
 package xray
 
 import (
-	"os"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 
@@ -20,7 +20,7 @@ func BuildConfig(st store.State) ([]byte, error) {
 		"loglevel": logLevel,
 	}
 	if st.Settings["xray_access_log"] == "true" {
-		_ = os.MkdirAll("data", 0o755)
+		_ = os.MkdirAll("data", 0o700)
 		logCfg["access"] = "data/xray-access.log"
 		logCfg["error"] = "data/xray-error.log"
 	}
