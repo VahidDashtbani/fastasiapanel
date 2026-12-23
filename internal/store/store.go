@@ -487,3 +487,15 @@ func ValidateAPIToken(st *State, rawToken, requiredScope string, nowMs int64) bo
 	}
 	return false
 }
+
+func MigrateAPITokens(st *State) bool {
+	changed := false
+	for i := range st.APITokens {
+		t := strings.TrimSpace(st.APITokens[i].Token)
+		if t != "" && !strings.HasPrefix(t, "sha256:") {
+			st.APITokens[i].Token = HashAPIToken(t)
+			changed = true
+		}
+	}
+	return changed
+}

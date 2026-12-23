@@ -45,6 +45,10 @@ type App struct {
 
 func New(cfg config.Config, st *store.Store, au *auth.Manager, xr *xray.Manager, assets fs.FS, version string) *App {
 	app := &App{cfg: cfg, st: st, au: au, xr: xr, assets: assets, version: version, started: time.Now()}
+	_ = app.st.Update(func(s *store.State) error {
+		store.MigrateAPITokens(s)
+		return nil
+	})
 	app.startTelegramBot()
 	return app
 }
@@ -2223,7 +2227,11 @@ func (a *App) deleteNode(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) listTokens(w http.ResponseWriter, r *http.Request) {
-	reply(w, http.StatusOK, a.st.Snapshot().APITokens)
+	tokens := a.st.Snapshot().APITokens
+	for i := range tokens {
+		tokens[i].Token = ""
+	}
+	reply(w, http.StatusOK, tokens)
 }
 
 func (a *App) createToken(w http.ResponseWriter, r *http.Request) {
