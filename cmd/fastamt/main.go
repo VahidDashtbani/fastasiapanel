@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -19,10 +20,106 @@ import (
 	"time"
 )
 
+const (
+	tlsRecordHandshake       byte = 0x16
+	tlsRecordAlert           byte = 0x15
+	tlsRecordApplicationData byte = 0x17
+	maxTLSRecordPayload           = 16384
+)
+
 type Server struct {
 	secret []byte
 	domain string
 	dcAddr string
+}
+
+// tlsRecordConn unwraps incoming 0x17 Application Data frames and wraps outgoing writes into 0x17 frames.
+type tlsRecordConn struct {
+	raw     net.Conn
+	readBuf []byte
+	mu      sync.Mutex
+}
+
+func (t *tlsRecordConn) Read(p []byte) (int, error) {
+	if len(t.readBuf) > 0 {
+		n := copy(p, t.readBuf)
+		t.readBuf = t.readBuf[n:]
+		return n, nil
+	}
+
+	for {
+		var hdr [5]byte
+		if _, err := io.ReadFull(t.raw, hdr[:]); err != nil {
+			return 0, err
+		}
+		recType := hdr[0]
+		recLen := int(binary.BigEndian.Uint16(hdr[3:5]))
+		if recLen < 0 || recLen > maxTLSRecordPayload+2048 {
+			return 0, fmt.Errorf("invalid TLS record length: %d", recLen)
+		}
+
+		payload := make([]byte, recLen)
+		if recLen > 0 {
+			if _, err := io.ReadFull(t.raw, payload); err != nil {
+				return 0, err
+			}
+		}
+
+		switch recType {
+		case tlsRecordApplicationData:
+			if recLen == 0 {
+				continue
+			}
+			n := copy(p, payload)
+			if n < recLen {
+				t.readBuf = append(t.readBuf, payload[n:]...)
+			}
+			return n, nil
+		case tlsRecordAlert:
+			return 0, io.EOF
+		default:
+			// Ignore non-application records after handshake
+		}
+	}
+}
+
+func (t *tlsRecordConn) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	total := 0
+	for len(p) > 0 {
+		chunkLen := len(p)
+		if chunkLen > maxTLSRecordPayload {
+			chunkLen = maxTLSRecordPayload
+		}
+		var frame [5]byte
+		frame[0] = tlsRecordApplicationData
+		frame[1] = 0x03
+		frame[2] = 0x03
+		binary.BigEndian.PutUint16(frame[3:5], uint16(chunkLen))
+
+		if _, err := t.raw.Write(frame[:]); err != nil {
+			return total, err
+		}
+		if _, err := t.raw.Write(p[:chunkLen]); err != nil {
+			return total, err
+		}
+		total += chunkLen
+		p = p[chunkLen:]
+	}
+	return total, nil
+}
+
+func (t *tlsRecordConn) CloseWrite() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	alert := []byte{tlsRecordAlert, 0x03, 0x03, 0x00, 0x02, 0x01, 0x00}
+	_, _ = t.raw.Write(alert)
+	if tc, ok := t.raw.(*net.TCPConn); ok {
+		return tc.CloseWrite()
+	}
+	return nil
 }
 
 func parseSecretAndDomain(raw string) ([]byte, string, error) {
@@ -56,12 +153,10 @@ func parseSecretAndDomain(raw string) ([]byte, string, error) {
 	return sec, "", nil
 }
 
-// extractSNI parses a TLS ClientHello record (starting after the 5-byte TLS record header).
 func extractSNI(payload []byte) string {
 	if len(payload) < 43 || payload[0] != 0x01 {
 		return ""
 	}
-	// Handshake body: version(2) + random(32) + sessionIDLen(1)
 	pos := 38
 	if pos >= len(payload) {
 		return ""
@@ -118,7 +213,7 @@ func proxyProbe(client net.Conn, firstRecord []byte, domain string) {
 	}
 	defer upstream.Close()
 	_, _ = upstream.Write(firstRecord)
-	bridge(client, upstream)
+	bridgeRaw(client, upstream)
 }
 
 func buildFakeServerHello(clientHelloPayload []byte, secret []byte) []byte {
@@ -130,17 +225,16 @@ func buildFakeServerHello(clientHelloPayload []byte, secret []byte) []byte {
 	sum := mac.Sum(nil)
 	copy(rand32[:], sum[:32])
 
-	// Minimal TLS 1.2 ServerHello (cipher suite TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 = 0xC02F)
 	var body bytes.Buffer
-	body.WriteByte(0x02) // ServerHello
+	body.WriteByte(0x02)
 	var sh bytes.Buffer
 	sh.Write([]byte{0x03, 0x03})
 	sh.Write(rand32[:])
 	sh.WriteByte(32)
 	sh.Write(sum[:32])
 	sh.Write([]byte{0xC0, 0x2F})
-	sh.WriteByte(0x00) // null compression
-	sh.Write([]byte{0x00, 0x00}) // no extensions
+	sh.WriteByte(0x00)
+	sh.Write([]byte{0x00, 0x00})
 
 	shBytes := sh.Bytes()
 	l := len(shBytes)
@@ -150,17 +244,44 @@ func buildFakeServerHello(clientHelloPayload []byte, secret []byte) []byte {
 	body.Write(shBytes)
 
 	var rec bytes.Buffer
-	rec.WriteByte(0x16) // Handshake
+	rec.WriteByte(tlsRecordHandshake)
 	rec.Write([]byte{0x03, 0x03})
 	binary.Write(&rec, binary.BigEndian, uint16(body.Len()))
 	rec.Write(body.Bytes())
 
-	// ChangeCipherSpec record
 	rec.Write([]byte{0x14, 0x03, 0x03, 0x00, 0x01, 0x01})
 	return rec.Bytes()
 }
 
-func bridge(a, b net.Conn) {
+func validateObfuscatedHeader(hdr [64]byte, secret []byte) error {
+	forbidden := []uint32{0xEFEFEFEF, 0x44414548, 0x54534F50, 0x20202020, 0x49545345, 0x00000000}
+	firstWord := binary.LittleEndian.Uint32(hdr[0:4])
+	for _, f := range forbidden {
+		if firstWord == f {
+			return errors.New("forbidden obfuscated2 header prefix")
+		}
+	}
+
+	keyMaterial := append(append([]byte{}, hdr[8:24]...), secret...)
+	sum := sha256.Sum256(keyMaterial)
+	block, err := aes.NewCipher(sum[:])
+	if err != nil {
+		return err
+	}
+	stream := cipher.NewCTR(block, hdr[24:40])
+	plain := make([]byte, 64)
+	stream.XORKeyStream(plain, hdr[:])
+
+	protoTag := binary.LittleEndian.Uint32(plain[56:60])
+	switch protoTag {
+	case 0xEFEFEFEF, 0xEEEEEEEE, 0xDDDDDDDD:
+		return nil
+	default:
+		return fmt.Errorf("unexpected protocol tag: 0x%08x", protoTag)
+	}
+}
+
+func bridgeRaw(a, b net.Conn) {
 	_ = a.SetDeadline(time.Time{})
 	_ = b.SetDeadline(time.Time{})
 	var wg sync.WaitGroup
@@ -182,31 +303,37 @@ func bridge(a, b net.Conn) {
 	wg.Wait()
 }
 
-func (s *Server) handleObfuscated(client net.Conn, hdr [64]byte) {
-	keyMaterial := append(append([]byte{}, hdr[8:24]...), s.secret...)
-	sum := sha256.Sum256(keyMaterial)
-	block, err := aes.NewCipher(sum[:])
-	if err != nil {
+func (s *Server) relayObfuscatedStream(clientReader io.Reader, clientWriter io.Writer, closeClientWrite func(), hdr [64]byte) {
+	if err := validateObfuscatedHeader(hdr, s.secret); err != nil {
 		return
 	}
-	stream := cipher.NewCTR(block, hdr[24:40])
-	plain := make([]byte, 64)
-	stream.XORKeyStream(plain, hdr[:])
-
-	protoTag := binary.LittleEndian.Uint32(plain[56:60])
-	if protoTag != 0xEFEFEFEF && protoTag != 0xEEEEEEEE && protoTag != 0xDDDDDDDD {
-		return
-	}
-
 	upstream, err := net.DialTimeout("tcp", s.dcAddr, 8*time.Second)
 	if err != nil {
 		return
 	}
 	defer upstream.Close()
+
 	if _, err := upstream.Write(hdr[:]); err != nil {
 		return
 	}
-	bridge(client, upstream)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(upstream, clientReader)
+		if tc, ok := upstream.(*net.TCPConn); ok {
+			_ = tc.CloseWrite()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(clientWriter, upstream)
+		if closeClientWrite != nil {
+			closeClientWrite()
+		}
+	}()
+	wg.Wait()
 }
 
 func (s *Server) handleConn(client net.Conn) {
@@ -218,10 +345,9 @@ func (s *Server) handleConn(client net.Conn) {
 		return
 	}
 
-	// Fake-TLS path (TLS Handshake record = 0x16)
-	if recHdr[0] == 0x16 {
+	if recHdr[0] == tlsRecordHandshake {
 		recLen := int(binary.BigEndian.Uint16(recHdr[3:5]))
-		if recLen <= 0 || recLen > 16384 {
+		if recLen <= 0 || recLen > maxTLSRecordPayload {
 			return
 		}
 		payload := make([]byte, recLen)
@@ -240,24 +366,31 @@ func (s *Server) handleConn(client net.Conn) {
 			return
 		}
 
-		// Reply with Fake-TLS ServerHello + ChangeCipherSpec, then relay to DC
-		_, _ = client.Write(buildFakeServerHello(payload, s.secret))
-		upstream, err := net.DialTimeout("tcp", s.dcAddr, 8*time.Second)
-		if err != nil {
+		if _, err := client.Write(buildFakeServerHello(payload, s.secret)); err != nil {
 			return
 		}
-		defer upstream.Close()
-		bridge(client, upstream)
+
+		_ = client.SetDeadline(time.Time{})
+		tlsConn := &tlsRecordConn{raw: client}
+		var hdr [64]byte
+		if _, err := io.ReadFull(tlsConn, hdr[:]); err != nil {
+			return
+		}
+		s.relayObfuscatedStream(tlsConn, tlsConn, func() { _ = tlsConn.CloseWrite() }, hdr)
 		return
 	}
 
-	// Fallback: direct 64-byte obfuscated2 header (dd / raw 16-byte secret)
 	var hdr [64]byte
 	copy(hdr[:5], recHdr[:])
 	if _, err := io.ReadFull(client, hdr[5:]); err != nil {
 		return
 	}
-	s.handleObfuscated(client, hdr)
+	_ = client.SetDeadline(time.Time{})
+	s.relayObfuscatedStream(client, client, func() {
+		if tc, ok := client.(*net.TCPConn); ok {
+			_ = tc.CloseWrite()
+		}
+	}, hdr)
 }
 
 func main() {
