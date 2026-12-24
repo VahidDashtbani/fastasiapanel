@@ -8,12 +8,14 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -27,14 +29,26 @@ type secretEntry struct {
 	padded bool
 }
 
+type statsSnapshot struct {
+	Up       int64 `json:"up"`
+	Down     int64 `json:"down"`
+	Active   int64 `json:"active"`
+	LastSeen int64 `json:"last_seen"`
+}
+
 type relayConfig struct {
-	listen  string
-	dcs     map[int]string
-	dcList  []string
-	sni     []string
-	allow   map[string]struct{}
-	secrets []secretEntry
-	rr      atomic.Uint64
+	statsFile string
+	upBytes   atomic.Int64
+	downBytes atomic.Int64
+	active    atomic.Int64
+	lastSeen  atomic.Int64
+	listen    string
+	dcs       map[int]string
+	dcList    []string
+	sni       []string
+	allow     map[string]struct{}
+	secrets   []secretEntry
+	rr        atomic.Uint64
 }
 
 func main() {
@@ -49,6 +63,7 @@ func main() {
 		dc4     = flag.String("dc4", "149.154.167.91:443", "Telegram DC4 address")
 		dc5     = flag.String("dc5", "91.108.56.130:443", "Telegram DC5 address")
 	)
+	statsPath := flag.String("stats", "", "optional path to write live stats JSON")
 	flag.Parse()
 
 	combined := make([]string, 0, 8)
@@ -83,7 +98,8 @@ func main() {
 	}
 
 	cfg := &relayConfig{
-		listen: *listen,
+		statsFile: *statsPath,
+		listen:    *listen,
 		dcs: map[int]string{
 			1: *dc1,
 			2: *dc2,
@@ -97,6 +113,12 @@ func main() {
 		secrets: parsed,
 	}
 
+	if cfg.statsFile != "" {
+		go cfg.startStatsWriter()
+	}
+	if cfg.statsFile != "" {
+		go cfg.startStatsWriter()
+	}
 	ln, err := net.Listen("tcp", cfg.listen)
 	if err != nil {
 		log.Fatalf("listen %s: %v", cfg.listen, err)
@@ -455,6 +477,9 @@ func (u *mtUpstreamConn) WritePlain(b []byte) (int, error) {
 
 func (c *relayConfig) relayRaw(client net.Conn, sec *secretEntry, recvStream, sendStream cipher.Stream, dc int, protoTag [4]byte) {
 	log.Printf("mt: mode=%s dc=%d tag=%x", sec.mode, dc, protoTag)
+	c.active.Add(1)
+	defer c.active.Add(-1)
+	c.lastSeen.Store(time.Now().Unix())
 	upRaw, err := c.dialUpstreamWithInit(dc, protoTag, nil)
 	if err != nil {
 		log.Printf("dial dc%d failed: %v", dc, err)
@@ -474,6 +499,8 @@ func (c *relayConfig) relayRaw(client net.Conn, sec *secretEntry, recvStream, se
 				if _, werr := up.WritePlain(plain); werr != nil {
 					break
 				}
+				c.upBytes.Add(int64(len(plain)))
+				c.lastSeen.Store(time.Now().Unix())
 			}
 			if err != nil {
 				break
@@ -492,6 +519,8 @@ func (c *relayConfig) relayRaw(client net.Conn, sec *secretEntry, recvStream, se
 				if _, werr := client.Write(cipherBuf); werr != nil {
 					break
 				}
+				c.downBytes.Add(int64(nr))
+				c.lastSeen.Store(time.Now().Unix())
 			}
 			if err != nil {
 				break
@@ -505,6 +534,9 @@ func (c *relayConfig) relayRaw(client net.Conn, sec *secretEntry, recvStream, se
 }
 
 func (c *relayConfig) relayTLS(client net.Conn, sec *secretEntry, recvStream, sendStream cipher.Stream, dc int, protoTag [4]byte, initial []byte) {
+	c.active.Add(1)
+	defer c.active.Add(-1)
+	c.lastSeen.Store(time.Now().Unix())
 	var initPlain []byte
 	if len(initial) > 0 {
 		initPlain = make([]byte, len(initial))
@@ -528,6 +560,8 @@ func (c *relayConfig) relayTLS(client net.Conn, sec *secretEntry, recvStream, se
 				if _, werr := up.WritePlain(plain); werr != nil {
 					break
 				}
+				c.upBytes.Add(int64(len(plain)))
+				c.lastSeen.Store(time.Now().Unix())
 			}
 			if err != nil {
 				break
@@ -546,6 +580,8 @@ func (c *relayConfig) relayTLS(client net.Conn, sec *secretEntry, recvStream, se
 				if werr := writeTLSAppRecord(client, cipherBuf); werr != nil {
 					break
 				}
+				c.downBytes.Add(int64(nr))
+				c.lastSeen.Store(time.Now().Unix())
 			}
 			if err != nil {
 				break
@@ -652,4 +688,25 @@ func sendFakeTLSServerHello(w io.Writer, clientHello []byte) error {
 
 	_, err := w.Write(rec)
 	return err
+}
+
+func (c *relayConfig) startStatsWriter() {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for range ticker.C {
+		snap := statsSnapshot{
+			Up:       c.upBytes.Load(),
+			Down:     c.downBytes.Load(),
+			Active:   c.active.Load(),
+			LastSeen: c.lastSeen.Load(),
+		}
+		b, err := json.Marshal(snap)
+		if err != nil {
+			continue
+		}
+		tmp := c.statsFile + ".tmp"
+		if os.WriteFile(tmp, b, 0o640) == nil {
+			_ = os.Rename(tmp, c.statsFile)
+		}
+	}
 }

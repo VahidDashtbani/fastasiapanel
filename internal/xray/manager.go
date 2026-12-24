@@ -73,6 +73,21 @@ func (m *Manager) Live(email string) (up, down int64, online bool) {
 	}
 	return s.up, s.down, true
 }
+func (m *Manager) SetLive(email string, upBps, downBps int64) {
+	if email == "" {
+		return
+	}
+	m.liveMu.Lock()
+	if m.live == nil {
+		m.live = make(map[string]liveStat)
+	}
+	cur := m.live[email]
+	cur.up = upBps
+	cur.down = downBps
+	cur.at = time.Now().UnixMilli()
+	m.live[email] = cur
+	m.liveMu.Unlock()
+}
 
 func NewManager(cfg config.Config, st *store.Store) *Manager {
 	return &Manager{cfg: cfg, st: st}

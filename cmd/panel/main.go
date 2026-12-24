@@ -9,11 +9,14 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"fastasiapanel/internal/auth"
 	"fastasiapanel/internal/config"
+	"fastasiapanel/internal/mtproto"
+	"fastasiapanel/internal/store"
 	"fastasiapanel/internal/web"
 	"fastasiapanel/internal/xray"
 	webui "fastasiapanel/web"
@@ -71,6 +74,25 @@ func main() {
 	defer stop()
 	go xr.Run(ctx)
 
+	mt := mtproto.NewManager("/usr/local/bin/fastamt", "")
+	mt.Reconcile(st.Snapshot())
+	lastMTStats := make(map[string]mtproto.InboundStats)
+	go func() {
+		ticker := time.NewTicker(3 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				mt.StopAll()
+				return
+			case <-ticker.C:
+				snap := st.Snapshot()
+				mt.Reconcile(snap)
+				applyMTProtoStats(st, xr, mt, snap, lastMTStats)
+			}
+		}
+	}()
+
 	app := web.New(cfg, st, au, xr, webui.FS, version)
 	srv := &http.Server{
 		Addr:              cfg.Listen,
@@ -106,4 +128,58 @@ func main() {
 		log.Fatal(err)
 	}
 	xr.Stop()
+}
+
+func applyMTProtoStats(st *store.Store, xr *xray.Manager, mt *mtproto.Manager, snap store.State, last map[string]mtproto.InboundStats) {
+	_ = st.Update(func(s *store.State) error {
+		changed := false
+		for i := range s.Inbounds {
+			ib := &s.Inbounds[i]
+			proto := strings.ToLower(strings.TrimSpace(ib.Protocol))
+			if proto != "mtproto" && proto != "tg" && proto != "telegram" {
+				continue
+			}
+			cur, ok := mt.ReadStats(ib.ID)
+			if !ok {
+				continue
+			}
+			prev := last[ib.ID]
+			dUp := cur.Up - prev.Up
+			dDown := cur.Down - prev.Down
+			if dUp < 0 {
+				dUp = cur.Up
+			}
+			if dDown < 0 {
+				dDown = cur.Down
+			}
+			last[ib.ID] = cur
+			if cur.Active > 0 || dUp > 0 || dDown > 0 {
+				for j := range s.Clients {
+					if s.Clients[j].InboundID == ib.ID && s.Clients[j].Enable {
+						// Approximate bytes/sec over the reconcile tick
+						xr.SetLive(s.Clients[j].Email, dUp/2, dDown/2)
+						break
+					}
+				}
+			}
+			if dUp == 0 && dDown == 0 {
+				continue
+			}
+			ib.Up += dUp
+			ib.Down += dDown
+			// Apply delta to active client(s) of this inbound
+			for j := range s.Clients {
+				if s.Clients[j].InboundID == ib.ID && s.Clients[j].Enable {
+					s.Clients[j].Up += dUp
+					s.Clients[j].Down += dDown
+					break
+				}
+			}
+			changed = true
+		}
+		if !changed {
+			return nil
+		}
+		return nil
+	})
 }

@@ -1,6 +1,7 @@
 package mtproto
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -82,12 +83,24 @@ func (m *Manager) Reconcile(st store.State) {
 		if !strings.EqualFold(strings.TrimSpace(ib.Protocol), "mtproto") || !ib.Enable || ib.Port <= 0 {
 			continue
 		}
+		var ibOpts struct {
+			MTProtoSecret string `json:"mtproto_secret"`
+		}
+		_ = json.Unmarshal(ib.Settings, &ibOpts)
+		if ibOpts.MTProtoSecret == "" {
+			_ = json.Unmarshal(ib.Raw, &ibOpts)
+		}
+		overrideSec := normalizeSecret(ibOpts.MTProtoSecret)
+
 		secrets := make(map[string]string)
 		for _, c := range st.Clients {
 			if c.InboundID != ib.ID || !c.Enable {
 				continue
 			}
-			sec := normalizeSecret(c.UUID)
+			sec := overrideSec
+			if sec == "" {
+				sec = normalizeSecret(c.UUID)
+			}
 			if sec != "" && c.Email != "" {
 				secrets[c.Email] = sec
 			}
@@ -127,6 +140,7 @@ func (m *Manager) Reconcile(st store.State) {
 			m.binPath,
 			"-listen", bindAddr,
 			"-secrets", secretsCSV,
+			"-stats", filepath.Join(m.dir, ib.ID+".stats.json"),
 			"-dc1", "149.154.175.50:443",
 			"-dc2", "149.154.167.51:443",
 			"-dc3", "149.154.175.100:443",
@@ -175,4 +189,23 @@ func (m *Manager) StopAll() {
 	for id := range m.procs {
 		m.stopLocked(id)
 	}
+}
+
+type InboundStats struct {
+	Up       int64 `json:"up"`
+	Down     int64 `json:"down"`
+	Active   int64 `json:"active"`
+	LastSeen int64 `json:"last_seen"`
+}
+
+func (m *Manager) ReadStats(inboundID string) (InboundStats, bool) {
+	var s InboundStats
+	b, err := os.ReadFile(filepath.Join(m.dir, inboundID+".stats.json"))
+	if err != nil {
+		return s, false
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		return s, false
+	}
+	return s, true
 }
