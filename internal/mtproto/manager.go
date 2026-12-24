@@ -28,7 +28,7 @@ type Manager struct {
 
 func NewManager(binPath, configDir string) *Manager {
 	if binPath == "" {
-		binPath = "mtg"
+		binPath = "/usr/local/bin/fastamt"
 	}
 	if configDir == "" {
 		configDir = filepath.Join("data", "mtproto")
@@ -110,13 +110,29 @@ func (m *Manager) Reconcile(st store.State) {
 		}
 		m.stopLocked(ib.ID)
 
-		cfgPath := filepath.Join(m.dir, ib.ID+".toml")
-		if err := os.WriteFile(cfgPath, []byte(tomlBody), 0o640); err != nil {
-			log.Printf("mtproto: write config %s failed: %v", cfgPath, err)
-			continue
+		secretList := make([]string, 0, len(secrets)*2)
+		for _, sec := range secrets {
+			if strings.HasPrefix(sec, "ee") || strings.HasPrefix(sec, "dd") {
+				secretList = append(secretList, sec)
+			} else if len(sec) == 32 {
+				secretList = append(secretList, "dd"+sec, sec)
+			}
 		}
+		slices.Sort(secretList)
+		secretsCSV := strings.Join(secretList, ",")
+		cfgPath := filepath.Join(m.dir, ib.ID+".secrets")
+		_ = os.WriteFile(cfgPath, []byte(secretsCSV+"\n"), 0o640)
 
-		cmd := exec.Command(m.binPath, "run", cfgPath)
+		cmd := exec.Command(
+			m.binPath,
+			"-listen", bindAddr,
+			"-secrets", secretsCSV,
+			"-dc1", "149.154.175.50:443",
+			"-dc2", "149.154.167.51:443",
+			"-dc3", "149.154.175.100:443",
+			"-dc4", "149.154.167.91:443",
+			"-dc5", "91.108.56.130:443",
+		)
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		if err := cmd.Start(); err != nil {
