@@ -1493,13 +1493,20 @@
       '</div>';
 
     setTimeout(function () {
-      var modalEl = document.querySelector('.modal:last-child, .modal-backdrop:last-child') || document;
-      var sel = modalEl.querySelector('select[name="inbound_id"]');
-      var uuidInp = modalEl.querySelector('input[name="uuid"]');
-      if (!sel || !uuidInp) return;
+      var uuidInp = document.querySelector('form input[name="uuid"]');
+      if (!uuidInp) return;
+      var formEl = uuidInp.closest('form') || document;
+      var sel = formEl.querySelector('select[name="inbound_id"]');
       var lbl = uuidInp.closest('label');
+      var jsonArea = formEl.querySelector('textarea[name="client_json"]');
+      var normSecret = function (v) {
+        var s = String(v || '').trim();
+        if (/^ee[0-9a-fA-F]{32,}$/.test(s)) return s.toLowerCase();
+        return s.replace(/-/g, '').toLowerCase();
+      };
       var syncByInbound = function () {
-        var chosen = (state.inbounds || []).find(function (x) { return String(x.id) === String(sel.value); });
+        var ibId = sel ? sel.value : (targetIb && targetIb.id);
+        var chosen = (state.inbounds || []).find(function (x) { return String(x.id) === String(ibId); }) || targetIb;
         var mt = chosen && String(chosen.protocol || '').toLowerCase() === 'mtproto';
         if (lbl) {
           var txtNode = lbl.firstChild;
@@ -1507,11 +1514,23 @@
             txtNode.textContent = mt ? 'Proxy Secret (32-char hex or ee...)' : 'UUID / Password';
           }
         }
+        uuidInp.placeholder = mt ? '32-char hex or ee...' : 'Client UUID';
         if (mt && (!uuidInp.value || uuidInp.value.indexOf('-') !== -1)) {
           uuidInp.value = randHex32();
         }
+        if (jsonArea) {
+          try {
+            var obj = JSON.parse(jsonArea.value);
+            if (obj && typeof obj === 'object') {
+              if (mt) obj.secret = normSecret(uuidInp.value);
+              else delete obj.secret;
+              jsonArea.value = JSON.stringify(obj, null, 2);
+            }
+          } catch (_) {}
+        }
       };
-      sel.addEventListener('change', syncByInbound);
+      if (sel) sel.addEventListener('change', syncByInbound);
+      uuidInp.addEventListener('change', syncByInbound);
       syncByInbound();
     }, 0);
     var form = openModal(c ? 'Edit Client' : 'New Client', body, function (f, setErr) {
@@ -1548,6 +1567,14 @@
             return;
           }
           payload = Object.assign({}, payload, parsedJson, { inbound_id: chosenIbId });
+          var activeIb = (state.inbounds || []).find(function (x) { return String(x.id) === String(chosenIbId); }) || targetIb;
+          if (activeIb && String(activeIb.protocol || '').toLowerCase() === 'mtproto') {
+            var secVal = String(payload.uuid || parsedJson.secret || '').replace(/-/g, '').trim().toLowerCase();
+            if (secVal) {
+              payload.secret = secVal;
+              if (!payload.uuid) payload.uuid = secVal;
+            }
+          }
         } catch (jsonErr) {
           setErr('Client JSON syntax error: ' + jsonErr.message);
           return;

@@ -118,6 +118,7 @@ type clientReq struct {
 	InboundID  string `json:"inbound_id"`
 	Email      string `json:"email"`
 	UUID       string `json:"uuid"`
+	Secret     string `json:\"secret\"`
 	SubID      string `json:"sub_id"`
 	TgID       string `json:"tg_id"`
 	QuotaGroup string `json:"quota_group"`
@@ -1008,6 +1009,14 @@ func (a *App) finish(w http.ResponseWriter, err error, ok any) {
 		a.xr.Schedule()
 		reply(w, http.StatusOK, ok)
 	}
+}
+
+func normalizeMTProtoSecret(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(s, "ee") && len(s) >= 34 {
+		return s
+	}
+	return strings.ReplaceAll(s, "-", "")
 }
 
 func validateClient(req *clientReq) error {
