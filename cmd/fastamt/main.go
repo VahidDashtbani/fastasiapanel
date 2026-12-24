@@ -63,11 +63,22 @@ func main() {
 		dc4     = flag.String("dc4", "149.154.167.91:443", "Telegram DC4 address")
 		dc5     = flag.String("dc5", "91.108.56.130:443", "Telegram DC5 address")
 	)
+	secretsFile := flag.String("secrets-file", "", "path to 0600 file containing secrets (comma or newline separated)")
 	statsPath := flag.String("stats", "", "optional path to write live stats JSON")
 	flag.Parse()
 
 	combined := make([]string, 0, 8)
-	for _, src := range []string{*secret, *secrets} {
+	sources := []string{*secret, *secrets}
+	if strings.TrimSpace(*secretsFile) != "" {
+		data, err := os.ReadFile(strings.TrimSpace(*secretsFile))
+		if err != nil {
+			log.Fatalf("read secrets-file %s: %v", *secretsFile, err)
+		}
+		// Support both comma-separated and newline-separated entries
+		norm := strings.ReplaceAll(string(data), "\n", ",")
+		sources = append(sources, norm)
+	}
+	for _, src := range sources {
 		for _, part := range strings.Split(src, ",") {
 			p := strings.TrimSpace(part)
 			if p != "" {
@@ -705,7 +716,7 @@ func (c *relayConfig) startStatsWriter() {
 			continue
 		}
 		tmp := c.statsFile + ".tmp"
-		if os.WriteFile(tmp, b, 0o640) == nil {
+		if os.WriteFile(tmp, b, 0o600) == nil {
 			_ = os.Rename(tmp, c.statsFile)
 		}
 	}
