@@ -27,13 +27,19 @@ const (
 	maxTLSRecordPayload           = 16384
 )
 
-type Server struct {
-	secret []byte
-	domain string
-	dcAddr string
+type SecretEntry struct {
+	Raw    string
+	Key    []byte
+	Domain string
 }
 
-// tlsRecordConn unwraps incoming 0x17 Application Data frames and wraps outgoing writes into 0x17 frames.
+type Server struct {
+	secrets []SecretEntry
+	domains []string
+	dcMap   map[int]string
+	dcOrder []int
+}
+
 type tlsRecordConn struct {
 	raw     net.Conn
 	readBuf []byte
@@ -77,8 +83,6 @@ func (t *tlsRecordConn) Read(p []byte) (int, error) {
 			return n, nil
 		case tlsRecordAlert:
 			return 0, io.EOF
-		default:
-			// Ignore non-application records after handshake
 		}
 	}
 }
@@ -122,35 +126,58 @@ func (t *tlsRecordConn) CloseWrite() error {
 	return nil
 }
 
-func parseSecretAndDomain(raw string) ([]byte, string, error) {
-	raw = strings.TrimSpace(strings.ToLower(raw))
-	if len(raw) >= 34 && strings.HasPrefix(raw, "ee") {
-		sec, err := hex.DecodeString(raw[2:34])
+func parseSecretEntry(raw string) (SecretEntry, error) {
+	clean := strings.TrimSpace(strings.ToLower(raw))
+	if clean == "" {
+		return SecretEntry{}, errors.New("empty secret")
+	}
+	if len(clean) >= 34 && strings.HasPrefix(clean, "ee") {
+		sec, err := hex.DecodeString(clean[2:34])
 		if err != nil || len(sec) != 16 {
-			return nil, "", fmt.Errorf("invalid ee secret")
+			return SecretEntry{}, fmt.Errorf("invalid ee secret: %s", raw)
 		}
 		var domain string
-		if len(raw) > 34 {
-			db, err := hex.DecodeString(raw[34:])
+		if len(clean) > 34 {
+			db, err := hex.DecodeString(clean[34:])
 			if err != nil {
-				return nil, "", fmt.Errorf("invalid hex domain in secret")
+				return SecretEntry{}, fmt.Errorf("invalid hex domain in secret: %s", raw)
 			}
-			domain = string(db)
+			domain = strings.ToLower(string(db))
 		}
-		return sec, domain, nil
+		return SecretEntry{Raw: clean, Key: sec, Domain: domain}, nil
 	}
-	if len(raw) >= 34 && strings.HasPrefix(raw, "dd") {
-		sec, err := hex.DecodeString(raw[2:34])
+	if len(clean) >= 34 && strings.HasPrefix(clean, "dd") {
+		sec, err := hex.DecodeString(clean[2:34])
 		if err != nil || len(sec) != 16 {
-			return nil, "", fmt.Errorf("invalid dd secret")
+			return SecretEntry{}, fmt.Errorf("invalid dd secret: %s", raw)
 		}
-		return sec, "", nil
+		return SecretEntry{Raw: clean, Key: sec}, nil
 	}
-	sec, err := hex.DecodeString(raw)
+	sec, err := hex.DecodeString(clean)
 	if err != nil || len(sec) != 16 {
-		return nil, "", fmt.Errorf("secret must be 16-byte hex or ee/dd prefixed")
+		return SecretEntry{}, fmt.Errorf("secret must be 16-byte hex or dd/ee prefixed: %s", raw)
 	}
-	return sec, "", nil
+	return SecretEntry{Raw: clean, Key: sec}, nil
+}
+
+func parseSecretsList(csv string) ([]SecretEntry, error) {
+	parts := strings.Split(csv, ",")
+	var out []SecretEntry
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		entry, err := parseSecretEntry(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entry)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("at least one valid secret is required")
+	}
+	return out, nil
 }
 
 func extractSNI(payload []byte) string {
@@ -194,13 +221,32 @@ func extractSNI(payload []byte) string {
 			if listLen+2 <= l && payload[pos+2] == 0x00 {
 				nameLen := int(binary.BigEndian.Uint16(payload[pos+3 : pos+5]))
 				if 5+nameLen <= l {
-					return string(payload[pos+5 : pos+5+nameLen])
+					return strings.ToLower(string(payload[pos+5 : pos+5+nameLen]))
 				}
 			}
 		}
 		pos += l
 	}
 	return ""
+}
+
+func (s *Server) matchesAllowedSNI(sni string) bool {
+	if sni == "" {
+		return false
+	}
+	for _, d := range s.domains {
+		if strings.EqualFold(sni, d) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) defaultProbeDomain() string {
+	if len(s.domains) > 0 {
+		return s.domains[0]
+	}
+	return "www.cloudflare.com"
 }
 
 func proxyProbe(client net.Conn, firstRecord []byte, domain string) {
@@ -253,32 +299,60 @@ func buildFakeServerHello(clientHelloPayload []byte, secret []byte) []byte {
 	return rec.Bytes()
 }
 
-func validateObfuscatedHeader(hdr [64]byte, secret []byte) error {
+func (s *Server) matchSecretAndDC(hdr [64]byte) (SecretEntry, int, error) {
 	forbidden := []uint32{0xEFEFEFEF, 0x44414548, 0x54534F50, 0x20202020, 0x49545345, 0x00000000}
 	firstWord := binary.LittleEndian.Uint32(hdr[0:4])
 	for _, f := range forbidden {
 		if firstWord == f {
-			return errors.New("forbidden obfuscated2 header prefix")
+			return SecretEntry{}, 0, errors.New("forbidden obfuscated2 header prefix")
 		}
 	}
 
-	keyMaterial := append(append([]byte{}, hdr[8:24]...), secret...)
-	sum := sha256.Sum256(keyMaterial)
-	block, err := aes.NewCipher(sum[:])
-	if err != nil {
-		return err
-	}
-	stream := cipher.NewCTR(block, hdr[24:40])
-	plain := make([]byte, 64)
-	stream.XORKeyStream(plain, hdr[:])
+	for _, entry := range s.secrets {
+		keyMaterial := append(append([]byte{}, hdr[8:24]...), entry.Key...)
+		sum := sha256.Sum256(keyMaterial)
+		block, err := aes.NewCipher(sum[:])
+		if err != nil {
+			continue
+		}
+		stream := cipher.NewCTR(block, hdr[24:40])
+		plain := make([]byte, 64)
+		stream.XORKeyStream(plain, hdr[:])
 
-	protoTag := binary.LittleEndian.Uint32(plain[56:60])
-	switch protoTag {
-	case 0xEFEFEFEF, 0xEEEEEEEE, 0xDDDDDDDD:
-		return nil
-	default:
-		return fmt.Errorf("unexpected protocol tag: 0x%08x", protoTag)
+		protoTag := binary.LittleEndian.Uint32(plain[56:60])
+		if protoTag == 0xEFEFEFEF || protoTag == 0xEEEEEEEE || protoTag == 0xDDDDDDDD {
+			dcID := int(int16(binary.LittleEndian.Uint16(plain[60:62])))
+			if dcID < 0 {
+				dcID = -dcID
+			}
+			return entry, dcID, nil
+		}
 	}
+	return SecretEntry{}, 0, errors.New("no configured secret matched obfuscated2 header")
+}
+
+func (s *Server) dialDC(dcID int) (net.Conn, error) {
+	tried := make(map[string]bool)
+	candidates := make([]string, 0, len(s.dcOrder)+1)
+	if addr, ok := s.dcMap[dcID]; ok && addr != "" {
+		candidates = append(candidates, addr)
+	}
+	for _, id := range s.dcOrder {
+		if addr, ok := s.dcMap[id]; ok && addr != "" {
+			candidates = append(candidates, addr)
+		}
+	}
+	for _, addr := range candidates {
+		if tried[addr] {
+			continue
+		}
+		tried[addr] = true
+		conn, err := net.DialTimeout("tcp", addr, 6*time.Second)
+		if err == nil {
+			return conn, nil
+		}
+	}
+	return nil, errors.New("all candidate Telegram DCs failed")
 }
 
 func bridgeRaw(a, b net.Conn) {
@@ -304,10 +378,11 @@ func bridgeRaw(a, b net.Conn) {
 }
 
 func (s *Server) relayObfuscatedStream(clientReader io.Reader, clientWriter io.Writer, closeClientWrite func(), hdr [64]byte) {
-	if err := validateObfuscatedHeader(hdr, s.secret); err != nil {
+	_, dcID, err := s.matchSecretAndDC(hdr)
+	if err != nil {
 		return
 	}
-	upstream, err := net.DialTimeout("tcp", s.dcAddr, 8*time.Second)
+	upstream, err := s.dialDC(dcID)
 	if err != nil {
 		return
 	}
@@ -357,16 +432,12 @@ func (s *Server) handleConn(client net.Conn) {
 		fullRecord := append(append([]byte{}, recHdr[:]...), payload...)
 
 		sni := extractSNI(payload)
-		expected := s.domain
-		if expected == "" {
-			expected = "www.cloudflare.com"
-		}
-		if sni == "" || !strings.EqualFold(sni, expected) {
-			proxyProbe(client, fullRecord, expected)
+		if !s.matchesAllowedSNI(sni) {
+			proxyProbe(client, fullRecord, s.defaultProbeDomain())
 			return
 		}
 
-		if _, err := client.Write(buildFakeServerHello(payload, s.secret)); err != nil {
+		if _, err := client.Write(buildFakeServerHello(payload, s.secrets[0].Key)); err != nil {
 			return
 		}
 
@@ -395,25 +466,64 @@ func (s *Server) handleConn(client net.Conn) {
 
 func main() {
 	listen := flag.String("listen", ":8050", "listen address")
-	secretRaw := flag.String("secret", "", "16-byte hex secret, dd..., or ee<32-hex><hex-domain>")
-	dc := flag.String("dc", "149.154.167.51:443", "Telegram DC address")
-	sniOverride := flag.String("sni", "", "expected SNI domain (overrides domain encoded in ee secret)")
+	secretSingle := flag.String("secret", "", "single secret (backward compatible)")
+	secretsCSV := flag.String("secrets", "", "comma-separated secrets (hex, dd..., ee<32-hex><hex-domain>)")
+	sniOverride := flag.String("sni", "", "comma-separated allowed SNI domains")
+	dc1 := flag.String("dc1", "149.154.175.50:443", "Telegram DC1 address")
+	dc2 := flag.String("dc2", "149.154.167.51:443", "Telegram DC2 address")
+	dc4 := flag.String("dc4", "149.154.167.91:443", "Telegram DC4 address")
+	dc5 := flag.String("dc5", "91.108.56.130:443", "Telegram DC5 address")
 	flag.Parse()
 
-	sec, dom, err := parseSecretAndDomain(*secretRaw)
+	rawSecrets := *secretsCSV
+	if rawSecrets == "" {
+		rawSecrets = *secretSingle
+	}
+	entries, err := parseSecretsList(rawSecrets)
 	if err != nil {
 		log.Fatal(err)
 	}
+
+	var domains []string
+	seenDom := make(map[string]bool)
+	addDom := func(d string) {
+		d = strings.ToLower(strings.TrimSpace(d))
+		if d != "" && !seenDom[d] {
+			seenDom[d] = true
+			domains = append(domains, d)
+		}
+	}
 	if *sniOverride != "" {
-		dom = strings.ToLower(strings.TrimSpace(*sniOverride))
+		for _, d := range strings.Split(*sniOverride, ",") {
+			addDom(d)
+		}
+	}
+	for _, e := range entries {
+		addDom(e.Domain)
+	}
+	if len(domains) == 0 {
+		addDom("www.cloudflare.com")
 	}
 
-	srv := &Server{secret: sec, domain: dom, dcAddr: *dc}
+	dcMap := map[int]string{
+		1: *dc1,
+		2: *dc2,
+		4: *dc4,
+		5: *dc5,
+	}
+
+	srv := &Server{
+		secrets: entries,
+		domains: domains,
+		dcMap:   dcMap,
+		dcOrder: []int{1, 2, 4, 5},
+	}
+
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("fastamt listening on %s (sni=%q -> %s)", *listen, dom, *dc)
+	log.Printf("fastamt listening on %s (secrets=%d, sni=%v, dcs=[1,2,4,5])", *listen, len(entries), domains)
 
 	for {
 		c, err := ln.Accept()
