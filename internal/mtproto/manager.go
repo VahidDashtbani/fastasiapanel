@@ -68,10 +68,7 @@ func renderTOML(bindAddr string, secrets map[string]string) string {
 	return b.String()
 }
 
-func (m *Manager) Reconcile(st *store.State) {
-	if st == nil {
-		return
-	}
+func (m *Manager) Reconcile(st store.State) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
