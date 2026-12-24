@@ -21,6 +21,11 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Vet and Test
+        run: |
+          go vet ./...
+          go test ./...
+
       - name: Build and package archives
         run: |
           mkdir -p dist

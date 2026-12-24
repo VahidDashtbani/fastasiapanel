@@ -32,7 +32,7 @@ func login(m *Manager, user, pass string) (*httptest.ResponseRecorder, error) {
 func TestLoginAndLockout(t *testing.T) {
 	m := newManager(t)
 	rec, err := login(m, "admin", "long enough pass")
-	if err != nil || len(rec.Result().Cookies()) != 1 {
+	if err != nil || len(rec.Result().Cookies()) == 0 {
 		t.Fatalf("valid login failed: %v", err)
 	}
 	for i := 0; i < maxFails; i++ {

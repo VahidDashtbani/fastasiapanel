@@ -134,12 +134,12 @@ func (m *Manager) Reconcile(st store.State) {
 		slices.Sort(secretList)
 		secretsCSV := strings.Join(secretList, ",")
 		cfgPath := filepath.Join(m.dir, ib.ID+".secrets")
-		_ = os.WriteFile(cfgPath, []byte(secretsCSV+"\n"), 0o640)
+		_ = os.WriteFile(cfgPath, []byte(secretsCSV+"\n"), 0o600)
 
 		cmd := exec.Command(
 			m.binPath,
 			"-listen", bindAddr,
-			"-secrets", secretsCSV,
+			"-secrets-file", cfgPath,
 			"-stats", filepath.Join(m.dir, ib.ID+".stats.json"),
 			"-dc1", "149.154.175.50:443",
 			"-dc2", "149.154.167.51:443",

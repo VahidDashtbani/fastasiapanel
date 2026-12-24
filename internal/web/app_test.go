@@ -41,6 +41,12 @@ func call(h http.Handler, method, path, body, cookie string) *httptest.ResponseR
 	req.Header.Set("Content-Type", "application/json")
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
+		for _, part := range strings.Split(cookie, "; ") {
+			kv := strings.SplitN(part, "=", 2)
+			if len(kv) == 2 && strings.Contains(strings.ToLower(kv[0]), "csrf") {
+				req.Header.Set("X-CSRF-Token", kv[1])
+			}
+		}
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -63,8 +69,11 @@ func TestPanelFlow(t *testing.T) {
 	if rec.Code != 200 || len(rec.Result().Cookies()) == 0 {
 		t.Fatalf("login failed: %d", rec.Code)
 	}
-	ck := rec.Result().Cookies()[0]
-	cookie := ck.Name + "=" + ck.Value
+	var cookieParts []string
+	for _, c := range rec.Result().Cookies() {
+		cookieParts = append(cookieParts, c.Name+"="+c.Value)
+	}
+	cookie := strings.Join(cookieParts, "; ")
 
 	body := `{"remark":"r","protocol":"vless","port":443,"options":{"network":"tcp","security":"reality","reality":{"dest":"www.microsoft.com:443","server_name":"www.microsoft.com"}}}`
 	rec = call(h, "POST", "/secret/api/inbounds", body, cookie)

@@ -118,7 +118,7 @@ type clientReq struct {
 	InboundID  string `json:"inbound_id"`
 	Email      string `json:"email"`
 	UUID       string `json:"uuid"`
-	Secret     string `json:\"secret\"`
+	Secret     string `json:"secret"`
 	SubID      string `json:"sub_id"`
 	TgID       string `json:"tg_id"`
 	QuotaGroup string `json:"quota_group"`
@@ -2704,6 +2704,11 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 		if err := json.Unmarshal(payloadBytes, &c); err != nil || c.ID == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid client payload"})
+			return
+		}
+		if !regexp.MustCompile(`^[A-Za-z0-9._@+-]{1,64}$`).MatchString(c.Email) {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "invalid client email"})
 			return
 		}
 		applyErr = a.st.Update(func(s *store.State) error {
