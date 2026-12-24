@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -16,17 +17,29 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/signal"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
+)
+
+const (
+	tagAbridged = 0xefefefef
+	tagIntermed = 0xeeeeeeee
+	tagPadded   = 0xdddddddd
+
+	tlsHandshake = 0x16
+	tlsCCS       = 0x14
+	tlsAppData   = 0x17
 )
 
 type secretEntry struct {
 	raw    string
-	key16  []byte
-	mode   string
-	sni    string
-	padded bool
+	key    [16]byte
+	isDD   bool
+	isEE   bool
+	domain string
 }
 
 type statsSnapshot struct {
@@ -36,81 +49,58 @@ type statsSnapshot struct {
 	LastSeen int64 `json:"last_seen"`
 }
 
-type relayConfig struct {
+type server struct {
+	dcs       map[int]string
+	secrets   []secretEntry
 	statsFile string
-	upBytes   atomic.Int64
-	downBytes atomic.Int64
+	up        atomic.Int64
+	down      atomic.Int64
 	active    atomic.Int64
 	lastSeen  atomic.Int64
-	listen    string
-	dcs       map[int]string
-	dcList    []string
-	sni       []string
-	allow     map[string]struct{}
-	secrets   []secretEntry
-	rr        atomic.Uint64
 }
 
 func main() {
 	var (
-		listen  = flag.String("listen", ":8050", "listen address")
-		secret  = flag.String("secret", "", "single secret (backward compatible)")
-		secrets = flag.String("secrets", "", "comma-separated secrets (hex, dd..., ee<32-hex><hex-domain>)")
-		sniFlag = flag.String("sni", "", "optional comma-separated SNI hints (no hard blocking)")
-		dc1     = flag.String("dc1", "149.154.175.50:443", "Telegram DC1 address")
-		dc2     = flag.String("dc2", "149.154.167.51:443", "Telegram DC2 address")
-		dc3     = flag.String("dc3", "149.154.175.100:443", "Telegram DC3 address")
-		dc4     = flag.String("dc4", "149.154.167.91:443", "Telegram DC4 address")
-		dc5     = flag.String("dc5", "91.108.56.130:443", "Telegram DC5 address")
+		listen      = flag.String("listen", ":8050", "listen address")
+		secret      = flag.String("secret", "", "single secret (backward compatible)")
+		secrets     = flag.String("secrets", "", "comma-separated secrets (hex, dd..., ee<32-hex><hex-domain>)")
+		secretsFile = flag.String("secrets-file", "", "path to 0600 file containing secrets (comma or newline separated)")
+		statsPath   = flag.String("stats", "", "optional path to write live stats JSON (0600)")
+		_           = flag.String("sni", "", "optional comma-separated SNI hints")
+		dc1         = flag.String("dc1", "149.154.175.50:443", "Telegram DC1 address")
+		dc2         = flag.String("dc2", "149.154.167.51:443", "Telegram DC2 address")
+		dc3         = flag.String("dc3", "149.154.175.100:443", "Telegram DC3 address")
+		dc4         = flag.String("dc4", "149.154.167.91:443", "Telegram DC4 address")
+		dc5         = flag.String("dc5", "91.108.56.130:443", "Telegram DC5 address")
 	)
-	secretsFile := flag.String("secrets-file", "", "path to 0600 file containing secrets (comma or newline separated)")
-	statsPath := flag.String("stats", "", "optional path to write live stats JSON")
 	flag.Parse()
 
 	combined := make([]string, 0, 8)
 	sources := []string{*secret, *secrets}
-	if strings.TrimSpace(*secretsFile) != "" {
-		data, err := os.ReadFile(strings.TrimSpace(*secretsFile))
-		if err != nil {
-			log.Fatalf("read secrets-file %s: %v", *secretsFile, err)
+	if sf := strings.TrimSpace(*secretsFile); sf != "" {
+		if info, err := os.Stat(sf); err == nil && info.Mode().Perm()&0o077 != 0 {
+			log.Printf("warning: secrets-file %s has loose permissions (%o); recommend 0600", sf, info.Mode().Perm())
 		}
-		// Support both comma-separated and newline-separated entries
-		norm := strings.ReplaceAll(string(data), "\n", ",")
-		sources = append(sources, norm)
+		data, err := os.ReadFile(sf)
+		if err != nil {
+			log.Fatalf("read secrets-file %s: %v", sf, err)
+		}
+		sources = append(sources, strings.ReplaceAll(string(data), "\n", ","))
 	}
 	for _, src := range sources {
 		for _, part := range strings.Split(src, ",") {
-			p := strings.TrimSpace(part)
-			if p != "" {
+			if p := strings.TrimSpace(part); p != "" {
 				combined = append(combined, p)
 			}
 		}
 	}
-	if len(combined) == 0 {
-		log.Fatal("at least one secret is required via -secrets or -secret")
-	}
 
 	parsed, err := parseSecrets(combined)
-	if err != nil {
-		log.Fatalf("parse secrets: %v", err)
+	if err != nil || len(parsed) == 0 {
+		log.Fatalf("no valid secrets configured: %v", err)
 	}
 
-	sniList := make([]string, 0, 4)
-	allowSet := make(map[string]struct{})
-	for _, item := range strings.Split(*sniFlag, ",") {
-		d := strings.ToLower(strings.TrimSpace(item))
-		if d != "" {
-			sniList = append(sniList, d)
-			allowSet[d] = struct{}{}
-		}
-	}
-	if len(sniList) == 0 {
-		sniList = []string{"any"}
-	}
-
-	cfg := &relayConfig{
-		statsFile: *statsPath,
-		listen:    *listen,
+	s := &server{
 		dcs: map[int]string{
 			1: *dc1,
 			2: *dc2,
@@ -118,606 +108,488 @@ func main() {
 			4: *dc4,
 			5: *dc5,
 		},
-		dcList:  []string{*dc1, *dc2, *dc3, *dc4, *dc5},
-		sni:     sniList,
-		allow:   allowSet,
-		secrets: parsed,
+		secrets:   parsed,
+		statsFile: strings.TrimSpace(*statsPath),
 	}
 
-	if cfg.statsFile != "" {
-		go cfg.startStatsWriter()
-	}
-	if cfg.statsFile != "" {
-		go cfg.startStatsWriter()
-	}
-	ln, err := net.Listen("tcp", cfg.listen)
+	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
-		log.Fatalf("listen %s: %v", cfg.listen, err)
+		log.Fatalf("listen %s: %v", *listen, err)
 	}
 	defer ln.Close()
 
-	log.Printf("fastamt listening on %s (secrets=%d, sni=%v, dcs=[1,2,3,4,5])", cfg.listen, len(cfg.secrets), cfg.sni)
+	stopStats := make(chan struct{})
+	if s.statsFile != "" {
+		go s.statsLoop(stopStats)
+	}
 
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-sigCh
+		close(stopStats)
+		_ = ln.Close()
+	}()
+
+	log.Printf("fastamt listening on %s (secrets=%d)", *listen, len(s.secrets))
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			log.Printf("accept error: %v", err)
-			continue
+			select {
+			case <-stopStats:
+				return
+			default:
+				continue
+			}
 		}
-		go cfg.handleConn(conn)
+		go s.handle(conn)
 	}
 }
 
-func parseSecrets(items []string) ([]secretEntry, error) {
-	seen := make(map[string]struct{}, len(items))
-	out := make([]secretEntry, 0, len(items))
-
-	for _, raw := range items {
-		s := strings.ToLower(strings.TrimSpace(raw))
-		if s == "" {
+func parseSecrets(list []string) ([]secretEntry, error) {
+	seen := make(map[string]struct{}, len(list))
+	out := make([]secretEntry, 0, len(list))
+	for _, raw := range list {
+		raw = strings.ToLower(strings.TrimSpace(raw))
+		if raw == "" {
 			continue
 		}
-		if _, ok := seen[s]; ok {
+		if _, ok := seen[raw]; ok {
 			continue
 		}
-		seen[s] = struct{}{}
+		seen[raw] = struct{}{}
 
+		var e secretEntry
+		e.raw = raw
+		hexKey := raw
 		switch {
-		case strings.HasPrefix(s, "dd"):
-			if len(s) != 34 {
-				return nil, fmt.Errorf("invalid dd secret length: %s", s)
-			}
-			b, err := hex.DecodeString(s[2:])
-			if err != nil {
-				return nil, fmt.Errorf("invalid dd hex: %w", err)
-			}
-			out = append(out, secretEntry{raw: s, key16: b, mode: "dd", padded: true})
-
-		case strings.HasPrefix(s, "ee"):
-			rest := s[2:]
-			if len(rest) < 32 {
-				return nil, fmt.Errorf("invalid ee secret length: %s", s)
-			}
-			b, err := hex.DecodeString(rest[:32])
-			if err != nil {
-				return nil, fmt.Errorf("invalid ee hex: %w", err)
-			}
-			var sni string
-			if len(rest) > 32 {
-				if domBytes, err := hex.DecodeString(rest[32:]); err == nil {
-					sni = string(domBytes)
+		case strings.HasPrefix(raw, "ee") && len(raw) >= 34:
+			e.isEE = true
+			hexKey = raw[2:34]
+			if len(raw) > 34 {
+				if db, err := hex.DecodeString(raw[34:]); err == nil {
+					e.domain = string(db)
 				}
 			}
-			out = append(out, secretEntry{raw: s, key16: b, mode: "ee", sni: sni, padded: true})
-
+		case strings.HasPrefix(raw, "dd") && len(raw) == 34:
+			e.isDD = true
+			hexKey = raw[2:34]
+		case len(raw) == 32:
+			hexKey = raw
 		default:
-			if len(s) != 32 {
-				return nil, fmt.Errorf("invalid hex secret length: %s", s)
-			}
-			b, err := hex.DecodeString(s)
-			if err != nil {
-				return nil, fmt.Errorf("invalid hex secret: %w", err)
-			}
-			out = append(out, secretEntry{raw: s, key16: b, mode: "hex", padded: false})
+			continue
 		}
+		b, err := hex.DecodeString(hexKey)
+		if err != nil || len(b) != 16 {
+			continue
+		}
+		copy(e.key[:], b)
+		out = append(out, e)
 	}
-
 	if len(out) == 0 {
-		return nil, errors.New("no valid secrets")
+		return nil, errors.New("empty secret list")
 	}
 	return out, nil
 }
 
-func (c *relayConfig) handleConn(client net.Conn) {
+func (s *server) statsLoop(stop <-chan struct{}) {
+	t := time.NewTicker(2 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			s.writeStats()
+			return
+		case <-t.C:
+			s.writeStats()
+		}
+	}
+}
+
+func (s *server) writeStats() {
+	snap := statsSnapshot{
+		Up:       s.up.Load(),
+		Down:     s.down.Load(),
+		Active:   s.active.Load(),
+		LastSeen: s.lastSeen.Load(),
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		return
+	}
+	tmp := s.statsFile + ".tmp"
+	if os.WriteFile(tmp, b, 0o600) == nil {
+		_ = os.Rename(tmp, s.statsFile)
+	}
+}
+
+func (s *server) handle(client net.Conn) {
 	defer client.Close()
-	if tcpConn, ok := client.(*net.TCPConn); ok {
-		_ = tcpConn.SetNoDelay(true)
-	}
-	_ = client.SetDeadline(time.Now().Add(30 * time.Second))
+	_ = client.SetDeadline(time.Now().Add(15 * time.Second))
 
-	var peek [3]byte
-	if _, err := io.ReadFull(client, peek[:]); err != nil {
+	var first [1]byte
+	if _, err := io.ReadFull(client, first[:]); err != nil {
 		return
 	}
 
-	if peek[0] == 0x16 && peek[1] == 0x03 {
-		clientHello, err := readTLSRecord(client, peek[:])
+	var (
+		cConn net.Conn = client
+		sec   secretEntry
+		hdr   [64]byte
+	)
+
+	if first[0] == tlsHandshake {
+		matched, tlsConn, err := s.handshakeFakeTLS(client, first[0])
 		if err != nil {
-			log.Printf("tls read from %s: %v", client.RemoteAddr(), err)
 			return
 		}
-		sni := extractSNI(clientHello)
-		if err := sendFakeTLSServerHello(client, clientHello); err != nil {
-			log.Printf("tls hello to %s: %v", client.RemoteAddr(), err)
+		sec = matched
+		cConn = tlsConn
+		if _, err := io.ReadFull(cConn, hdr[:]); err != nil {
 			return
 		}
-		appData, err := readTLSAppRecord(client)
-		if err != nil {
-			log.Printf("tls appdata from %s (sni=%s): %v", client.RemoteAddr(), sni, err)
+	} else {
+		hdr[0] = first[0]
+		if _, err := io.ReadFull(client, hdr[1:]); err != nil {
 			return
 		}
-		if len(appData) < 64 {
-			log.Printf("tls appdata too short (%d) from %s", len(appData), client.RemoteAddr())
-			return
-		}
-		matched, recvStream, sendStream, dc, protoTag, ok := c.matchHeader(appData[:64], true)
-		if !ok {
-			log.Printf("no matching secret for Fake-TLS client %s (sni=%s)", client.RemoteAddr(), sni)
-			return
-		}
-		_ = client.SetDeadline(time.Time{})
-		c.relayTLS(client, matched, recvStream, sendStream, dc, protoTag, appData[64:])
-		return
 	}
 
-	var header [64]byte
-	copy(header[:3], peek[:])
-	if _, err := io.ReadFull(client, header[3:]); err != nil {
-		log.Printf("header read from %s: %v", client.RemoteAddr(), err)
-		return
-	}
-	matched, recvStream, sendStream, dc, protoTag, ok := c.matchHeader(header[:], false)
-	if !ok {
-		log.Printf("no matching secret for raw client %s", client.RemoteAddr())
-		return
-	}
-	_ = client.SetDeadline(time.Time{})
-	c.relayRaw(client, matched, recvStream, sendStream, dc, protoTag)
-}
-
-func reverseBytes(src []byte) []byte {
-	dst := make([]byte, len(src))
-	for i := range src {
-		dst[i] = src[len(src)-1-i]
-	}
-	return dst
-}
-
-func (c *relayConfig) matchHeader(header []byte, isTLS bool) (*secretEntry, cipher.Stream, cipher.Stream, int, [4]byte, bool) {
-	if len(header) < 64 {
-		return nil, nil, nil, 0, [4]byte{}, false
-	}
-
-	clientKey := header[8:40]
-	clientIV := header[40:56]
-	rev := reverseBytes(header[8:56])
-	serverKey := rev[0:32]
-	serverIV := rev[32:48]
-
-	checkTag := func(decrypted []byte) (int, bool) {
-		tagBE := binary.BigEndian.Uint32(decrypted[56:60])
-		tagLE := binary.LittleEndian.Uint32(decrypted[56:60])
-		valid := func(t uint32) bool {
-			return t == 0xEFEFEFEF || t == 0xEEEEEEEE || t == 0xDDDDDDDD || t == 0xCCCCCCCC
-		}
-		dc := int(int16(binary.LittleEndian.Uint16(decrypted[60:62])))
-		if dc < 0 {
-			dc = -dc
-		}
-		if dc == 0 || dc > 10 {
-			dc = 2
-		}
-		if valid(tagBE) || valid(tagLE) {
-			return dc, true
-		}
-		return dc, false
-	}
-
-	tryMode := func(sec *secretEntry, mode string) (*secretEntry, cipher.Stream, cipher.Stream, int, [4]byte, bool) {
-		var encKey, decKey []byte
-		switch mode {
-		case "raw":
-			encKey, decKey = clientKey, serverKey
-		case "sha256_40":
-			h1 := sha256.New()
-			h1.Write(clientKey)
-			h1.Write(sec.key16)
-			encKey = h1.Sum(nil)
-			h2 := sha256.New()
-			h2.Write(serverKey)
-			h2.Write(sec.key16)
-			decKey = h2.Sum(nil)
-		case "sha256_16":
-			h1 := sha256.New()
-			h1.Write(header[8:24])
-			h1.Write(sec.key16)
-			encKey = h1.Sum(nil)
-			h2 := sha256.New()
-			h2.Write(serverKey[:16])
-			h2.Write(sec.key16)
-			decKey = h2.Sum(nil)
-		default:
-			return nil, nil, nil, 0, [4]byte{}, false
-		}
-
-		r, err := newCTRStream(encKey, clientIV)
-		if err != nil {
-			return nil, nil, nil, 0, [4]byte{}, false
-		}
-		var dec [64]byte
-		r.XORKeyStream(dec[:], header[:64])
-
-		dc, okTag := checkTag(dec[:])
-		if !okTag {
-			return nil, nil, nil, 0, [4]byte{}, false
-		}
-
-		s, err := newCTRStream(decKey, serverIV)
-		if err != nil {
-			return nil, nil, nil, 0, [4]byte{}, false
-		}
-		var tag [4]byte
-		copy(tag[:], dec[56:60])
-		return sec, r, s, dc, tag, true
-	}
-
-	for i := range c.secrets {
-		sec := &c.secrets[i]
-		if isTLS && sec.mode == "hex" {
-			continue
-		}
-		modes := []string{"raw", "sha256_40", "sha256_16"}
-		if isTLS {
-			modes = []string{"sha256_40", "sha256_16"}
-		}
-		for _, m := range modes {
-			if s, r, snd, dc, tag, ok := tryMode(sec, m); ok {
-				return s, r, snd, dc, tag, true
+	// Strict secret verification (closes open raw proxy vulnerability)
+	var (
+		decClient cipher.Stream
+		encClient cipher.Stream
+		tag       uint32
+		dc        int
+		ok        bool
+	)
+	if sec.isEE {
+		decClient, encClient, tag, dc, ok = tryDecryptHeader(hdr, sec.key)
+	} else {
+		for _, cand := range s.secrets {
+			if d, e, tg, dNum, matched := tryDecryptHeader(hdr, cand.key); matched {
+				decClient, encClient, tag, dc, ok = d, e, tg, dNum, true
+				sec = cand
+				break
 			}
 		}
 	}
+	if !ok {
+		return
+	}
 
-	return nil, nil, nil, 0, [4]byte{}, false
-}
+	// Strict DC validation (preserve sign for media DCs, reject unknown)
+	absDC := dc
+	if absDC < 0 {
+		absDC = -absDC
+	}
+	upAddr, exists := s.dcs[absDC]
+	if !exists || upAddr == "" {
+		return
+	}
 
-func newCTRStream(key32, iv16 []byte) (cipher.Stream, error) {
-	block, err := aes.NewCipher(key32)
+	upstream, err := net.DialTimeout("tcp", upAddr, 10*time.Second)
 	if err != nil {
-		return nil, err
+		return
 	}
-	return cipher.NewCTR(block, iv16), nil
-}
+	defer upstream.Close()
 
-func (c *relayConfig) pickDC(dc int) string {
-	if addr, ok := c.dcs[dc]; ok && addr != "" {
-		return addr
-	}
-	idx := c.rr.Add(1) % uint64(len(c.dcList))
-	return c.dcList[idx]
-}
-
-func (c *relayConfig) dialUpstreamWithInit(dc int, tag [4]byte, initPlain []byte) (net.Conn, error) {
-	upstream, err := net.DialTimeout("tcp", c.pickDC(dc), 8*time.Second)
+	// Build upstream obfuscated2 header preserving exact tag and signed DC
+	upHdr, encUp, decUp, err := buildUpstreamHeader(tag, int16(dc))
 	if err != nil {
-		return nil, err
+		return
 	}
-	if tcpConn, ok := upstream.(*net.TCPConn); ok {
-		_ = tcpConn.SetNoDelay(true)
+	if _, err := upstream.Write(upHdr[:]); err != nil {
+		return
 	}
 
-	var upHdr [64]byte
+	_ = client.SetDeadline(time.Time{})
+	_ = upstream.SetDeadline(time.Time{})
+
+	s.active.Add(1)
+	defer s.active.Add(-1)
+	s.lastSeen.Store(time.Now().Unix())
+
+	errCh := make(chan error, 2)
+	go func() {
+		errCh <- s.pipe(upstream, cConn, decClient, encUp, true)
+	}()
+	go func() {
+		errCh <- s.pipe(cConn, upstream, decUp, encClient, false)
+	}()
+	<-errCh
+}
+
+func (s *server) pipe(dst, src net.Conn, dec, enc cipher.Stream, isUp bool) error {
+	buf := make([]byte, 32*1024)
 	for {
-		if _, err := io.ReadFull(rand.Reader, upHdr[:]); err != nil {
-			upstream.Close()
-			return nil, err
+		n, err := src.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			dec.XORKeyStream(chunk, chunk)
+			enc.XORKeyStream(chunk, chunk)
+			if _, werr := dst.Write(chunk); werr != nil {
+				return werr
+			}
+			if isUp {
+				s.up.Add(int64(n))
+			} else {
+				s.down.Add(int64(n))
+			}
+			s.lastSeen.Store(time.Now().Unix())
 		}
-		if upHdr[0] == 0xEF {
-			continue
+		if err != nil {
+			return err
 		}
-		val := binary.LittleEndian.Uint32(upHdr[0:4])
-		if val == 0x44414548 || val == 0x54534f50 || val == 0x20544547 || val == 0x4954504f || val == 0xeeeeeeee {
+	}
+}
+
+func tryDecryptHeader(hdr [64]byte, secret [16]byte) (dec, enc cipher.Stream, tag uint32, dc int, ok bool) {
+	var decKeySeed [48]byte
+	copy(decKeySeed[:32], hdr[8:40])
+	copy(decKeySeed[32:], secret[:])
+	decKey := sha256.Sum256(decKeySeed[:])
+	decIV := hdr[40:56]
+
+	blkDec, err := aes.NewCipher(decKey[:])
+	if err != nil {
+		return nil, nil, 0, 0, false
+	}
+	dec = cipher.NewCTR(blkDec, decIV)
+
+	var plain [64]byte
+	dec.XORKeyStream(plain[:], hdr[:])
+
+	tg := binary.LittleEndian.Uint32(plain[56:60])
+	if tg != tagAbridged && tg != tagIntermed && tg != tagPadded {
+		return nil, nil, 0, 0, false
+	}
+	// Preserve signed int16 DC (e.g. -2 for media)
+	signedDC := int16(binary.LittleEndian.Uint16(plain[60:62]))
+
+	var rev [48]byte
+	for i := 0; i < 48; i++ {
+		rev[i] = hdr[55-i]
+	}
+	var encKeySeed [48]byte
+	copy(encKeySeed[:32], rev[:32])
+	copy(encKeySeed[32:], secret[:])
+	encKey := sha256.Sum256(encKeySeed[:])
+	encIV := rev[32:48]
+
+	blkEnc, err := aes.NewCipher(encKey[:])
+	if err != nil {
+		return nil, nil, 0, 0, false
+	}
+	enc = cipher.NewCTR(blkEnc, encIV)
+
+	return dec, enc, tg, int(signedDC), true
+}
+
+func buildUpstreamHeader(tag uint32, dc int16) (hdr [64]byte, enc, dec cipher.Stream, err error) {
+	for {
+		if _, err = rand.Read(hdr[:]); err != nil {
+			return hdr, nil, nil, err
+		}
+		if hdr[0] == 0xef {
 			continue
 		}
 		break
 	}
-	if tag == [4]byte{} {
-		tag = [4]byte{0xEF, 0xEF, 0xEF, 0xEF}
+	var rev [48]byte
+	for i := 0; i < 48; i++ {
+		rev[i] = hdr[55-i]
 	}
-	copy(upHdr[56:60], tag[:])
-	binary.LittleEndian.PutUint16(upHdr[60:62], uint16(int16(dc)))
-
-	upEnc, err := newCTRStream(upHdr[8:40], upHdr[40:56])
+	blkEnc, err := aes.NewCipher(hdr[8:40])
 	if err != nil {
-		upstream.Close()
-		return nil, err
+		return hdr, nil, nil, err
 	}
-	var encHdr [64]byte
-	upEnc.XORKeyStream(encHdr[:], upHdr[:])
-	copy(encHdr[:56], upHdr[:56])
+	enc = cipher.NewCTR(blkEnc, hdr[40:56])
 
-	var encInit []byte
-	if len(initPlain) > 0 {
-		encInit = make([]byte, len(initPlain))
-		upEnc.XORKeyStream(encInit, initPlain)
-	}
-
-	upEncStream, err := newCTRStream(upHdr[8:40], upHdr[40:56])
+	blkDec, err := aes.NewCipher(rev[:32])
 	if err != nil {
-		upstream.Close()
-		return nil, err
+		return hdr, nil, nil, err
 	}
-	dummy := make([]byte, 64+len(initPlain))
-	upEncStream.XORKeyStream(dummy, dummy)
+	dec = cipher.NewCTR(blkDec, rev[32:48])
 
-	rev := reverseBytes(upHdr[8:56])
-	revKey := rev[0:32]
-	revIV := rev[32:48]
-	upDecStream, err := newCTRStream(revKey[:], revIV[:])
-	if err != nil {
-		upstream.Close()
-		return nil, err
-	}
+	var plain [64]byte
+	copy(plain[:], hdr[:])
+	binary.LittleEndian.PutUint32(plain[56:60], tag)
+	binary.LittleEndian.PutUint16(plain[60:62], uint16(dc))
 
-	if _, err := upstream.Write(encHdr[:]); err != nil {
-		upstream.Close()
-		return nil, err
-	}
-	if len(encInit) > 0 {
-		if _, err := upstream.Write(encInit); err != nil {
-			upstream.Close()
-			return nil, err
-		}
-	}
-
-	return &mtUpstreamConn{
-		Conn: upstream,
-		enc:  upEncStream,
-		dec:  upDecStream,
-	}, nil
+	var encPlain [64]byte
+	enc.XORKeyStream(encPlain[:], plain[:])
+	copy(hdr[56:64], encPlain[56:64])
+	return hdr, enc, dec, nil
 }
 
-type mtUpstreamConn struct {
+// --- Fake-TLS (ee) ---
+
+type tlsRecordConn struct {
 	net.Conn
-	enc cipher.Stream
-	dec cipher.Stream
+	rbuf []byte
 }
 
-func (u *mtUpstreamConn) ReadPlain(b []byte) (int, error) {
-	n, err := u.Conn.Read(b)
-	if n > 0 {
-		u.dec.XORKeyStream(b[:n], b[:n])
-	}
-	return n, err
-}
-
-func (u *mtUpstreamConn) WritePlain(b []byte) (int, error) {
-	buf := make([]byte, len(b))
-	u.enc.XORKeyStream(buf, b)
-	return u.Conn.Write(buf)
-}
-
-func (c *relayConfig) relayRaw(client net.Conn, sec *secretEntry, recvStream, sendStream cipher.Stream, dc int, protoTag [4]byte) {
-	log.Printf("mt: mode=%s dc=%d tag=%x", sec.mode, dc, protoTag)
-	c.active.Add(1)
-	defer c.active.Add(-1)
-	c.lastSeen.Store(time.Now().Unix())
-	upRaw, err := c.dialUpstreamWithInit(dc, protoTag, nil)
-	if err != nil {
-		log.Printf("dial dc%d failed: %v", dc, err)
-		return
-	}
-	up := upRaw.(*mtUpstreamConn)
-	defer up.Close()
-
-	done := make(chan struct{}, 2)
-	go func() {
-		buf := make([]byte, 32*1024)
-		for {
-			nr, err := client.Read(buf)
-			if nr > 0 {
-				plain := make([]byte, nr)
-				recvStream.XORKeyStream(plain, buf[:nr])
-				if _, werr := up.WritePlain(plain); werr != nil {
-					break
-				}
-				c.upBytes.Add(int64(len(plain)))
-				c.lastSeen.Store(time.Now().Unix())
-			}
-			if err != nil {
-				break
-			}
+func (c *tlsRecordConn) Read(p []byte) (int, error) {
+	for len(c.rbuf) == 0 {
+		var hdr [5]byte
+		if _, err := io.ReadFull(c.Conn, hdr[:]); err != nil {
+			return 0, err
 		}
-		done <- struct{}{}
-	}()
-
-	go func() {
-		buf := make([]byte, 32*1024)
-		for {
-			nr, err := up.ReadPlain(buf)
-			if nr > 0 {
-				cipherBuf := make([]byte, nr)
-				sendStream.XORKeyStream(cipherBuf, buf[:nr])
-				if _, werr := client.Write(cipherBuf); werr != nil {
-					break
-				}
-				c.downBytes.Add(int64(nr))
-				c.lastSeen.Store(time.Now().Unix())
-			}
-			if err != nil {
-				break
-			}
+		recLen := int(binary.BigEndian.Uint16(hdr[3:5]))
+		if recLen > 16*1024+2048 {
+			return 0, errors.New("tls record too large")
 		}
-		done <- struct{}{}
-	}()
-
-	<-done
-	_ = sec
+		payload := make([]byte, recLen)
+		if _, err := io.ReadFull(c.Conn, payload); err != nil {
+			return 0, err
+		}
+		switch hdr[0] {
+		case tlsCCS:
+			continue
+		case tlsAppData:
+			c.rbuf = payload
+		default:
+			return 0, fmt.Errorf("unexpected tls record type: %d", hdr[0])
+		}
+	}
+	n := copy(p, c.rbuf)
+	c.rbuf = c.rbuf[n:]
+	return n, nil
 }
 
-func (c *relayConfig) relayTLS(client net.Conn, sec *secretEntry, recvStream, sendStream cipher.Stream, dc int, protoTag [4]byte, initial []byte) {
-	c.active.Add(1)
-	defer c.active.Add(-1)
-	c.lastSeen.Store(time.Now().Unix())
-	var initPlain []byte
-	if len(initial) > 0 {
-		initPlain = make([]byte, len(initial))
-		recvStream.XORKeyStream(initPlain, initial)
-	}
-	upRaw, err := c.dialUpstreamWithInit(dc, protoTag, initPlain)
-	if err != nil {
-		log.Printf("dial dc%d failed: %v", dc, err)
-		return
-	}
-	up := upRaw.(*mtUpstreamConn)
-	defer up.Close()
-
-	done := make(chan struct{}, 2)
-	go func() {
-		for {
-			chunk, err := readTLSAppRecord(client)
-			if len(chunk) > 0 {
-				plain := make([]byte, len(chunk))
-				recvStream.XORKeyStream(plain, chunk)
-				if _, werr := up.WritePlain(plain); werr != nil {
-					break
-				}
-				c.upBytes.Add(int64(len(plain)))
-				c.lastSeen.Store(time.Now().Unix())
-			}
-			if err != nil {
-				break
-			}
+func (c *tlsRecordConn) Write(p []byte) (int, error) {
+	total := 0
+	for len(p) > 0 {
+		chunk := p
+		if len(chunk) > 16384 {
+			chunk = chunk[:16384]
 		}
-		done <- struct{}{}
-	}()
-
-	go func() {
-		buf := make([]byte, 16*1024)
-		for {
-			nr, err := up.ReadPlain(buf)
-			if nr > 0 {
-				cipherBuf := make([]byte, nr)
-				sendStream.XORKeyStream(cipherBuf, buf[:nr])
-				if werr := writeTLSAppRecord(client, cipherBuf); werr != nil {
-					break
-				}
-				c.downBytes.Add(int64(nr))
-				c.lastSeen.Store(time.Now().Unix())
-			}
-			if err != nil {
-				break
-			}
+		rec := make([]byte, 5+len(chunk))
+		rec[0] = tlsAppData
+		rec[1] = 0x03
+		rec[2] = 0x03
+		binary.BigEndian.PutUint16(rec[3:5], uint16(len(chunk)))
+		copy(rec[5:], chunk)
+		if _, err := c.Conn.Write(rec); err != nil {
+			return total, err
 		}
-		done <- struct{}{}
-	}()
-
-	<-done
-	_ = sec
+		total += len(chunk)
+		p = p[len(chunk):]
+	}
+	return total, nil
 }
 
-func readTLSRecord(r io.Reader, prefix []byte) ([]byte, error) {
-	var lenBuf [2]byte
-	if _, err := io.ReadFull(r, lenBuf[:]); err != nil {
-		return nil, err
+func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, net.Conn, error) {
+	var rest [4]byte
+	if _, err := io.ReadFull(conn, rest[:]); err != nil {
+		return secretEntry{}, nil, err
 	}
-	recLen := int(binary.BigEndian.Uint16(lenBuf[:]))
-	if recLen <= 0 || recLen > 16384 {
-		return nil, fmt.Errorf("invalid tls record len %d", recLen)
-	}
-	body := make([]byte, recLen)
-	if _, err := io.ReadFull(r, body); err != nil {
-		return nil, err
-	}
-	out := make([]byte, 0, len(prefix)+2+recLen)
-	out = append(out, prefix...)
-	out = append(out, lenBuf[:]...)
-	out = append(out, body...)
-	return out, nil
-}
-
-func readTLSAppRecord(r io.Reader) ([]byte, error) {
-	var hdr [5]byte
-	if _, err := io.ReadFull(r, hdr[:]); err != nil {
-		return nil, err
-	}
-	recLen := int(binary.BigEndian.Uint16(hdr[3:5]))
-	if recLen <= 0 || recLen > 32768 {
-		return nil, fmt.Errorf("invalid app record len %d", recLen)
+	recLen := int(binary.BigEndian.Uint16(rest[2:4]))
+	if recLen < 42 || recLen > 16384 {
+		return secretEntry{}, nil, errors.New("invalid clienthello length")
 	}
 	payload := make([]byte, recLen)
-	if _, err := io.ReadFull(r, payload); err != nil {
-		return nil, err
+	if _, err := io.ReadFull(conn, payload); err != nil {
+		return secretEntry{}, nil, err
 	}
-	return payload, nil
-}
+	fullRec := make([]byte, 5+recLen)
+	fullRec[0] = firstByte
+	copy(fullRec[1:5], rest[:])
+	copy(fullRec[5:], payload)
 
-func writeTLSAppRecord(w io.Writer, payload []byte) error {
-	for len(payload) > 0 {
-		chunk := payload
-		if len(chunk) > 16384 {
-			chunk = payload[:16384]
-		}
-		var hdr [5]byte
-		hdr[0] = 0x17
-		hdr[1] = 0x03
-		hdr[2] = 0x03
-		binary.BigEndian.PutUint16(hdr[3:5], uint16(len(chunk)))
-		if _, err := w.Write(hdr[:]); err != nil {
-			return err
-		}
-		if _, err := w.Write(chunk); err != nil {
-			return err
-		}
-		payload = payload[len(chunk):]
+	// Extract client random (offset 11..43) and session id
+	clientRandom := fullRec[11:43]
+	sessLen := int(fullRec[43])
+	if 44+sessLen > len(fullRec) {
+		return secretEntry{}, nil, errors.New("invalid session id")
 	}
-	return nil
-}
+	sessID := fullRec[44 : 44+sessLen]
 
-func extractSNI(hello []byte) string {
-	if bytes.Contains(hello, []byte("cloudflare")) {
-		return "cloudflare-hint"
-	}
-	return "none"
-}
-
-func sendFakeTLSServerHello(w io.Writer, clientHello []byte) error {
-	var random [32]byte
-	_, _ = io.ReadFull(rand.Reader, random[:])
-	var sessionID [32]byte
-	if len(clientHello) >= 76 {
-		copy(sessionID[:], clientHello[44:76])
+	// Verify HMAC-SHA256 digest against every ee secret
+	zeroed := make([]byte, len(fullRec))
+	copy(zeroed, fullRec)
+	for i := 11; i < 43; i++ {
+		zeroed[i] = 0
 	}
 
-	sh := make([]byte, 0, 128)
-	sh = append(sh, 0x03, 0x03)
-	sh = append(sh, random[:]...)
-	sh = append(sh, 32)
-	sh = append(sh, sessionID[:]...)
-	sh = append(sh, 0x13, 0x01)
-	sh = append(sh, 0x00)
-
-	hs := make([]byte, 0, 4+len(sh))
-	hs = append(hs, 0x02)
-	hs = append(hs, byte(len(sh)>>16), byte(len(sh)>>8), byte(len(sh)))
-	hs = append(hs, sh...)
-
-	rec := make([]byte, 0, 5+len(hs)+6)
-	rec = append(rec, 0x16, 0x03, 0x03)
-	rec = append(rec, byte(len(hs)>>8), byte(len(hs)))
-	rec = append(rec, hs...)
-	rec = append(rec, 0x14, 0x03, 0x03, 0x00, 0x01, 0x01)
-
-	_, err := w.Write(rec)
-	return err
-}
-
-func (c *relayConfig) startStatsWriter() {
-	ticker := time.NewTicker(3 * time.Second)
-	defer ticker.Stop()
-	for range ticker.C {
-		snap := statsSnapshot{
-			Up:       c.upBytes.Load(),
-			Down:     c.downBytes.Load(),
-			Active:   c.active.Load(),
-			LastSeen: c.lastSeen.Load(),
-		}
-		b, err := json.Marshal(snap)
-		if err != nil {
+	var matched secretEntry
+	found := false
+	for _, cand := range s.secrets {
+		if !cand.isEE {
 			continue
 		}
-		tmp := c.statsFile + ".tmp"
-		if os.WriteFile(tmp, b, 0o600) == nil {
-			_ = os.Rename(tmp, c.statsFile)
+		mac := hmac.New(sha256.New, cand.key[:])
+		mac.Write(zeroed)
+		digest := mac.Sum(nil)
+		// First 28 bytes must match; last 4 bytes are XOR'd timestamp
+		if bytes.Equal(digest[:28], clientRandom[:28]) {
+			matched = cand
+			found = true
+			break
 		}
 	}
+	if !found {
+		return secretEntry{}, nil, errors.New("no matching ee secret")
+	}
+
+	// Build TLS 1.3 ServerHello with supported_versions extension + key_share placeholder
+	var serverRand [32]byte
+	// Supported versions extension (TLS 1.3 = 0x0304)
+	ext := []byte{
+		0x00, 0x2b, 0x00, 0x02, 0x03, 0x04, // supported_versions: TLS 1.3
+	}
+	var shBody bytes.Buffer
+	shBody.Write([]byte{0x03, 0x03}) // legacy_version TLS 1.2
+	shBody.Write(serverRand[:])      // random (filled with digest below)
+	shBody.WriteByte(byte(len(sessID)))
+	shBody.Write(sessID)
+	shBody.Write([]byte{0x13, 0x01}) // TLS_AES_128_GCM_SHA256
+	shBody.WriteByte(0x00)           // compression null
+	_ = binary.Write(&shBody, binary.BigEndian, uint16(len(ext)))
+	shBody.Write(ext)
+
+	hs := make([]byte, 4+shBody.Len())
+	hs[0] = 0x02 // ServerHello
+	hs[1] = byte(shBody.Len() >> 16)
+	hs[2] = byte(shBody.Len() >> 8)
+	hs[3] = byte(shBody.Len())
+	copy(hs[4:], shBody.Bytes())
+
+	shRec := make([]byte, 5+len(hs))
+	shRec[0] = tlsHandshake
+	shRec[1] = 0x03
+	shRec[2] = 0x03
+	binary.BigEndian.PutUint16(shRec[3:5], uint16(len(hs)))
+	copy(shRec[5:], hs)
+
+	// Fake-TLS ServerHello digest = HMAC-SHA256(secret, clientRandom || serverHelloWithZeroRandom)
+	ccsRec := []byte{tlsCCS, 0x03, 0x03, 0x00, 0x01, 0x01}
+	appLen := 128
+	appPayload := make([]byte, appLen)
+	_, _ = rand.Read(appPayload)
+	appRec := make([]byte, 5+appLen)
+	appRec[0] = tlsAppData
+	appRec[1] = 0x03
+	appRec[2] = 0x03
+	binary.BigEndian.PutUint16(appRec[3:5], uint16(appLen))
+	copy(appRec[5:], appPayload)
+
+	mac := hmac.New(sha256.New, matched.key[:])
+	mac.Write(clientRandom)
+	mac.Write(shRec)
+	mac.Write(ccsRec)
+	mac.Write(appRec)
+	digest := mac.Sum(nil)
+	copy(shRec[11:43], digest)
+
+	var out bytes.Buffer
+	out.Write(shRec)
+	out.Write(ccsRec)
+	out.Write(appRec)
+	if _, err := conn.Write(out.Bytes()); err != nil {
+		return secretEntry{}, nil, err
+	}
+
+	return matched, &tlsRecordConn{Conn: conn}, nil
 }
