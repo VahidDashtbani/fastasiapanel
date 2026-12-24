@@ -219,6 +219,11 @@ for url in "${ASSET_URLS[@]}"; do
     continue
   fi
 
+  found_mt="$(find "${extract_dir}" -type f -name "fastamt" 2>/dev/null | head -n1 || true)"
+  if [[ -n "${found_mt}" ]]; then
+    install -m 0755 "${found_mt}" /usr/local/bin/fastamt
+  fi
+
   found_bin="$(find "${extract_dir}" -type f -name "${APP_NAME}" 2>/dev/null | head -n1 || true)"
   if [[ -n "${found_bin}" && -s "${found_bin}" ]]; then
     cp -f "${found_bin}" "${WORK_DIR}/${APP_NAME}.new"

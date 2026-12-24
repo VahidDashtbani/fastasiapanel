@@ -250,6 +250,10 @@ download_and_install_binary() {
     tar -xzf "${archive_path}" -C "${tmp_dir}"
 
     local extracted_bin=""
+    if [[ -f "${tmp_dir}/${APP_NAME}/fastamt" ]]; then
+        install -m 0755 "${tmp_dir}/${APP_NAME}/fastamt" /usr/local/bin/fastamt
+    fi
+
     if [[ -f "${tmp_dir}/${APP_NAME}/${APP_NAME}" ]]; then
         extracted_bin="${tmp_dir}/${APP_NAME}/${APP_NAME}"
     elif [[ -f "${tmp_dir}/${APP_NAME}" ]]; then
