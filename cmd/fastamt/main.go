@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -167,9 +168,12 @@ func parseSecrets(list []string) ([]secretEntry, error) {
 			e.isEE = true
 			hexKey = raw[2:34]
 			if len(raw) > 34 {
-				if db, err := hex.DecodeString(raw[34:]); err == nil {
-					e.domain = string(db)
+				db, err := hex.DecodeString(raw[34:])
+				if err != nil || len(db) == 0 {
+					log.Printf("skipping invalid ee secret domain hex for %s: %v", raw[:10], err)
+					continue
 				}
+				e.domain = string(db)
 			}
 		case strings.HasPrefix(raw, "dd") && len(raw) == 34:
 			e.isDD = true
@@ -303,21 +307,76 @@ func (s *server) handle(client net.Conn) {
 		return
 	}
 
-	_ = client.SetDeadline(time.Time{})
-	_ = upstream.SetDeadline(time.Time{})
+	if err := client.SetDeadline(time.Time{}); err != nil {
+		log.Printf("clear client deadline: %v", err)
+		return
+	}
+	if err := upstream.SetDeadline(time.Time{}); err != nil {
+		log.Printf("clear upstream deadline: %v", err)
+		return
+	}
 
 	s.active.Add(1)
 	defer s.active.Add(-1)
 	s.lastSeen.Store(time.Now().Unix())
 
-	errCh := make(chan error, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
 	go func() {
-		errCh <- s.pipe(upstream, cConn, decClient, encUp, true)
+		defer wg.Done()
+		if err := s.pipe(upstream, cConn, decClient, encUp, true); errors.Is(err, io.EOF) {
+			if cwErr := closeWrite(upstream); cwErr != nil {
+				log.Printf("mtproto uplink CloseWrite error: %v", cwErr)
+				_ = upstream.Close()
+				_ = cConn.Close()
+			}
+		} else if err != nil {
+			log.Printf("mtproto uplink error: %v", err)
+			_ = upstream.Close()
+			_ = cConn.Close()
+		}
 	}()
 	go func() {
-		errCh <- s.pipe(cConn, upstream, decUp, encClient, false)
+		defer wg.Done()
+		if err := s.pipe(cConn, upstream, decUp, encClient, false); errors.Is(err, io.EOF) {
+			if cwErr := closeWrite(cConn); cwErr != nil {
+				log.Printf("mtproto downlink CloseWrite error: %v", cwErr)
+				_ = upstream.Close()
+				_ = cConn.Close()
+			}
+		} else if err != nil {
+			log.Printf("mtproto downlink error: %v", err)
+			_ = upstream.Close()
+			_ = cConn.Close()
+		}
 	}()
-	<-errCh
+	wg.Wait()
+}
+
+func writeFull(w io.Writer, b []byte) error {
+	for len(b) > 0 {
+		n, err := w.Write(b)
+		if n > 0 {
+			b = b[n:]
+		}
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
+}
+
+func closeWrite(c net.Conn) error {
+	if tc, ok := c.(*net.TCPConn); ok {
+		return tc.CloseWrite()
+	}
+	if cw, ok := c.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.New("connection does not support CloseWrite")
 }
 
 func (s *server) pipe(dst, src net.Conn, dec, enc cipher.Stream, isUp bool) error {
@@ -328,7 +387,7 @@ func (s *server) pipe(dst, src net.Conn, dec, enc cipher.Stream, isUp bool) erro
 			chunk := buf[:n]
 			dec.XORKeyStream(chunk, chunk)
 			enc.XORKeyStream(chunk, chunk)
-			if _, werr := dst.Write(chunk); werr != nil {
+			if werr := writeFull(dst, chunk); werr != nil {
 				return werr
 			}
 			if isUp {
@@ -430,6 +489,16 @@ type tlsRecordConn struct {
 	rbuf []byte
 }
 
+func (c *tlsRecordConn) CloseWrite() error {
+	if tc, ok := c.Conn.(*net.TCPConn); ok {
+		return tc.CloseWrite()
+	}
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return errors.New("underlying connection does not support CloseWrite")
+}
+
 func (c *tlsRecordConn) Read(p []byte) (int, error) {
 	for len(c.rbuf) == 0 {
 		var hdr [5]byte
@@ -471,7 +540,7 @@ func (c *tlsRecordConn) Write(p []byte) (int, error) {
 		rec[2] = 0x03
 		binary.BigEndian.PutUint16(rec[3:5], uint16(len(chunk)))
 		copy(rec[5:], chunk)
-		if _, err := c.Conn.Write(rec); err != nil {
+		if err := writeFull(c.Conn, rec); err != nil {
 			return total, err
 		}
 		total += len(chunk)
@@ -484,6 +553,9 @@ func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, n
 	var rest [4]byte
 	if _, err := io.ReadFull(conn, rest[:]); err != nil {
 		return secretEntry{}, nil, err
+	}
+	if rest[0] != 0x03 || rest[1] < 0x01 || rest[1] > 0x04 {
+		return secretEntry{}, nil, errors.New("unsupported tls record version")
 	}
 	recLen := int(binary.BigEndian.Uint16(rest[2:4]))
 	if recLen < 42 || recLen > 16384 {
@@ -498,6 +570,14 @@ func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, n
 	copy(fullRec[1:5], rest[:])
 	copy(fullRec[5:], payload)
 
+	if len(fullRec) < 44 || fullRec[5] != 0x01 {
+		return secretEntry{}, nil, errors.New("expected tls ClientHello handshake")
+	}
+	hsLen := int(fullRec[6])<<16 | int(fullRec[7])<<8 | int(fullRec[8])
+	// Fake-TLS expects the entire ClientHello in a single TLS record.
+	if hsLen+4 != recLen {
+		return secretEntry{}, nil, errors.New("fragmented or mismatched ClientHello record length")
+	}
 	// Extract client random (offset 11..43) and session id
 	clientRandom := fullRec[11:43]
 	sessLen := int(fullRec[43])
@@ -513,6 +593,9 @@ func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, n
 		zeroed[i] = 0
 	}
 
+	sni := extractClientHelloSNI(fullRec)
+	now := time.Now().Unix()
+
 	var matched secretEntry
 	found := false
 	for _, cand := range s.secrets {
@@ -522,12 +605,28 @@ func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, n
 		mac := hmac.New(sha256.New, cand.key[:])
 		mac.Write(zeroed)
 		digest := mac.Sum(nil)
-		// First 28 bytes must match; last 4 bytes are XOR'd timestamp
-		if bytes.Equal(digest[:28], clientRandom[:28]) {
-			matched = cand
-			found = true
-			break
+		// First 28 bytes must match; last 4 bytes are XOR'd little-endian Unix timestamp
+		if !hmac.Equal(digest[:28], clientRandom[:28]) {
+			continue
 		}
+		var tsBytes [4]byte
+		for i := 0; i < 4; i++ {
+			tsBytes[i] = clientRandom[28+i] ^ digest[28+i]
+		}
+		ts := int64(binary.LittleEndian.Uint32(tsBytes[:]))
+		diff := now - ts
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 120 {
+			continue
+		}
+		if cand.domain != "" && !strings.EqualFold(cand.domain, sni) {
+			continue
+		}
+		matched = cand
+		found = true
+		break
 	}
 	if !found {
 		return secretEntry{}, nil, errors.New("no matching ee secret")
@@ -567,7 +666,9 @@ func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, n
 	ccsRec := []byte{tlsCCS, 0x03, 0x03, 0x00, 0x01, 0x01}
 	appLen := 128
 	appPayload := make([]byte, appLen)
-	_, _ = rand.Read(appPayload)
+	if _, err := rand.Read(appPayload); err != nil {
+		return secretEntry{}, nil, fmt.Errorf("rand.Read app payload: %w", err)
+	}
 	appRec := make([]byte, 5+appLen)
 	appRec[0] = tlsAppData
 	appRec[1] = 0x03
@@ -587,9 +688,68 @@ func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, n
 	out.Write(shRec)
 	out.Write(ccsRec)
 	out.Write(appRec)
-	if _, err := conn.Write(out.Bytes()); err != nil {
+	if err := writeFull(conn, out.Bytes()); err != nil {
 		return secretEntry{}, nil, err
 	}
 
 	return matched, &tlsRecordConn{Conn: conn}, nil
+}
+
+func extractClientHelloSNI(rec []byte) string {
+	// TLS record header (5) + Handshake header (4) + version (2) + random (32) = 43
+	if len(rec) < 44 {
+		return ""
+	}
+	idx := 43
+	sessLen := int(rec[idx])
+	idx += 1 + sessLen
+	if idx+2 > len(rec) {
+		return ""
+	}
+	csLen := int(binary.BigEndian.Uint16(rec[idx : idx+2]))
+	idx += 2 + csLen
+	if idx+1 > len(rec) {
+		return ""
+	}
+	compLen := int(rec[idx])
+	idx += 1 + compLen
+	if idx+2 > len(rec) {
+		return ""
+	}
+	extTotal := int(binary.BigEndian.Uint16(rec[idx : idx+2]))
+	idx += 2
+	end := idx + extTotal
+	if end > len(rec) {
+		end = len(rec)
+	}
+	for idx+4 <= end {
+		extType := binary.BigEndian.Uint16(rec[idx : idx+2])
+		extLen := int(binary.BigEndian.Uint16(rec[idx+2 : idx+4]))
+		idx += 4
+		if idx+extLen > end {
+			break
+		}
+		if extType == 0x0000 && extLen >= 5 { // server_name
+			listLen := int(binary.BigEndian.Uint16(rec[idx : idx+2]))
+			p := idx + 2
+			listEnd := p + listLen
+			if listEnd > idx+extLen {
+				listEnd = idx + extLen
+			}
+			for p+3 <= listEnd {
+				nameType := rec[p]
+				nameLen := int(binary.BigEndian.Uint16(rec[p+1 : p+3]))
+				p += 3
+				if p+nameLen > listEnd {
+					break
+				}
+				if nameType == 0x00 {
+					return string(rec[p : p+nameLen])
+				}
+				p += nameLen
+			}
+		}
+		idx += extLen
+	}
+	return ""
 }
