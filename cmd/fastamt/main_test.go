@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
@@ -633,5 +634,414 @@ func TestIntegration_LongLivedConnection(t *testing.T) {
 	cDec.XORKeyStream(encEcho, encEcho)
 	if string(encEcho) != pingMsg {
 		t.Fatalf("expected %q, got %q", pingMsg, string(encEcho))
+	}
+}
+
+func TestExtractClientHelloSNI_StrictBounds(t *testing.T) {
+	// Truncated header
+	if got, ok := extractClientHelloSNI([]byte{0x16, 0x03, 0x01}); ok || got != "" {
+		t.Fatalf("expected empty for truncated record, got %q", got)
+	}
+
+	// Valid ClientHello must return exact domain
+	key := [16]byte{1, 2, 3}
+	valid := buildFakeTLSClientHello(t, key, "example.com", uint32(time.Now().Unix()))
+	if got, ok := extractClientHelloSNI(valid); !ok || got != "example.com" {
+		t.Fatalf("expected example.com, got %q", got)
+	}
+
+	// Corrupt/truncate the last 2 bytes of the valid ClientHello (incomplete SNI extension)
+	if got, ok := extractClientHelloSNI(valid[:len(valid)-2]); ok || got != "" {
+		t.Fatalf("expected empty for truncated SNI extension, got %q", got)
+	}
+}
+
+func TestNewReplayCache_InvalidCapacity(t *testing.T) {
+	for _, capacity := range []int{0, -1, -100} {
+		rc := newReplayCache(capacity)
+
+		if rc.maxSize != 1 {
+			t.Errorf("newReplayCache(%d): expected maxSize=1, got %d", capacity, rc.maxSize)
+		}
+		if rc.entries == nil {
+			t.Errorf("newReplayCache(%d): entries map is nil", capacity)
+		}
+
+		var key [32]byte
+		key[0] = byte(capacity)
+
+		now := time.Now()
+		if rc.checkAndAdd(key, now, now.Add(time.Minute)) {
+			t.Errorf("newReplayCache(%d): first insertion should succeed", capacity)
+		}
+	}
+}
+
+func TestHandshakeFakeTLS_RejectsInvalidFirstByte(t *testing.T) {
+	client, serverConn := net.Pipe()
+	defer client.Close()
+	defer serverConn.Close()
+
+	var s server
+
+	_, returnedConn, err := s.handshakeFakeTLS(serverConn, 0x17)
+	if err == nil {
+		t.Fatal("expected invalid first byte to be rejected")
+	}
+	if !strings.Contains(err.Error(), "expected tls handshake record") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if returnedConn != nil {
+		t.Fatal("expected returned connection to be nil")
+	}
+}
+
+func TestExtractClientHelloSNI_ValidWithoutSNI(t *testing.T) {
+	valid := buildRawClientHelloForTest(nil)
+
+	got, ok := extractClientHelloSNI(valid)
+	if !ok {
+		t.Fatal("expected ClientHello without SNI to be valid")
+	}
+	if got != "" {
+		t.Fatalf("expected empty SNI, got %q", got)
+	}
+
+	malformed := append([]byte(nil), valid...)
+	malformed = malformed[:len(malformed)-1]
+
+	got, ok = extractClientHelloSNI(malformed)
+	if ok {
+		t.Fatal("expected malformed ClientHello to be rejected")
+	}
+	if got != "" {
+		t.Fatalf("expected empty SNI for malformed input, got %q", got)
+	}
+}
+
+func TestReplayCache_ReplayTTLAndCap(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	rc := newReplayCache(2)
+
+	var k1, k2, k3 [32]byte
+	k1[0], k2[0], k3[0] = 1, 2, 3
+
+	// k1 carries a past timestamp (-100s) -> expires at now + 21s
+	expPast := now.Add(21 * time.Second)
+	if rc.checkAndAdd(k1, now, expPast) {
+		t.Fatalf("expected k1 to be allowed on first sight")
+	}
+	if !rc.checkAndAdd(k1, now.Add(10*time.Second), expPast) {
+		t.Fatalf("expected k1 to be rejected as replay before expiry")
+	}
+
+	// k2 carries a future timestamp (+120s) -> expires at now + 241s
+	expFuture := now.Add(241 * time.Second)
+	if rc.checkAndAdd(k2, now, expFuture) {
+		t.Fatalf("expected k2 to be allowed")
+	}
+
+	// Both active at now + 10s -> cache full, k3 rejected
+	if !rc.checkAndAdd(k3, now.Add(10*time.Second), expFuture) {
+		t.Fatalf("expected k3 to be rejected when cache is at hard cap")
+	}
+
+	// At now + 22s, k1 has expired (pruned automatically) while k2 is still active
+	if rc.checkAndAdd(k3, now.Add(22*time.Second), expFuture) {
+		t.Fatalf("expected k3 to be allowed after k1 expired")
+	}
+	if !rc.checkAndAdd(k2, now.Add(22*time.Second), expFuture) {
+		t.Fatalf("expected k2 to still be rejected as replay")
+	}
+}
+
+func TestHandshakeFakeTLS_RejectsReplay(t *testing.T) {
+	s, key := testServerWithEESecret(t, "00112233445566778899aabbccddeeff", "example.com")
+	s.replay = newReplayCache(100)
+
+	ch := buildFakeTLSClientHello(t, key, "example.com", uint32(time.Now().Unix()))
+
+	// First handshake with this ClientHello must succeed
+	c1, s1 := net.Pipe()
+	defer c1.Close()
+	defer s1.Close()
+	go func() {
+		_, _ = c1.Write(ch[1:])
+		// Drain ServerHello + CCS + AppData from fastamt
+		_, _ = io.Copy(io.Discard, c1)
+	}()
+	if _, _, err := s.handshakeFakeTLS(s1, ch[0]); err != nil {
+		t.Fatalf("expected first Fake-TLS handshake to succeed, got: %v", err)
+	}
+	_ = s1.Close()
+
+	// Exact same ClientHello replayed immediately must be rejected
+	c2, s2 := net.Pipe()
+	defer c2.Close()
+	defer s2.Close()
+	go func() {
+		_, _ = c2.Write(ch[1:])
+	}()
+	if _, _, err := s.handshakeFakeTLS(s2, ch[0]); err == nil || !strings.Contains(err.Error(), "replayed") {
+		t.Fatalf("expected replay rejection error, got: %v", err)
+	}
+}
+
+func TestExtractClientHelloSNI_EdgeCases(t *testing.T) {
+	key := [16]byte{1, 2, 3}
+	valid := buildFakeTLSClientHello(t, key, "example.com", uint32(time.Now().Unix()))
+
+	// 1. Record length mismatch (declared larger than actual data)
+	recMismatch := append([]byte(nil), valid...)
+	binary.BigEndian.PutUint16(recMismatch[3:5], uint16(len(recMismatch)-5+4))
+	if got, ok := extractClientHelloSNI(recMismatch); ok || got != "" {
+		t.Fatalf("expected empty for record length mismatch, got %q", got)
+	}
+
+	// 2. Handshake length mismatch
+	hsMismatch := append([]byte(nil), valid...)
+	hsMismatch[8]++
+	if got, ok := extractClientHelloSNI(hsMismatch); ok || got != "" {
+		t.Fatalf("expected empty for handshake length mismatch, got %q", got)
+	}
+
+	// 3. Trailing 1-3 extra bytes inside extensions block
+	extraExtBytes := append([]byte(nil), valid...)
+	extraExtBytes = append(extraExtBytes, 0xaa, 0xbb)
+	binary.BigEndian.PutUint16(extraExtBytes[3:5], uint16(len(extraExtBytes)-5))
+	hsLen := len(extraExtBytes) - 9
+	extraExtBytes[6], extraExtBytes[7], extraExtBytes[8] = byte(hsLen>>16), byte(hsLen>>8), byte(hsLen)
+	if got, ok := extractClientHelloSNI(extraExtBytes); ok || got != "" {
+		t.Fatalf("expected empty for trailing bytes after extensions, got %q", got)
+	}
+
+	// Helper to build a raw ClientHello with custom extensions
+	buildRawCH := func(exts []byte) []byte {
+		var body []byte
+		body = append(body, 0x03, 0x03)             // TLS 1.2 legacy version
+		body = append(body, make([]byte, 32)...)    // client random
+		body = append(body, 0x00)                   // sidLen = 0
+		body = append(body, 0x00, 0x02, 0x13, 0x01) // 1 cipher suite
+		body = append(body, 0x01, 0x00)             // 1 compression method
+		var extLen [2]byte
+		binary.BigEndian.PutUint16(extLen[:], uint16(len(exts)))
+		body = append(body, extLen[:]...)
+		body = append(body, exts...)
+
+		var hs []byte
+		hs = append(hs, 0x01, byte(len(body)>>16), byte(len(body)>>8), byte(len(body)))
+		hs = append(hs, body...)
+
+		var rec []byte
+		rec = append(rec, 0x16, 0x03, 0x01, byte(len(hs)>>8), byte(len(hs)))
+		rec = append(rec, hs...)
+		return rec
+	}
+
+	// 4. SNI listLen larger than extension length
+	sniExtListTooBig := []byte{0x00, 0x00, 0x00, 0x06, 0x00, 0x08, 0x00, 0x00, 0x01, 'a'}
+	if got, ok := extractClientHelloSNI(buildRawCH(sniExtListTooBig)); ok || got != "" {
+		t.Fatalf("expected empty for listLen > eLen, got %q", got)
+	}
+
+	// 5. SNI listLen smaller than extension length (trailing garbage inside SNI ext)
+	sniExtListTooSmall := []byte{0x00, 0x00, 0x00, 0x08, 0x00, 0x04, 0x00, 0x00, 0x01, 'a', 0xde, 0xad}
+	if got, ok := extractClientHelloSNI(buildRawCH(sniExtListTooSmall)); ok || got != "" {
+		t.Fatalf("expected empty for listLen+2 < eLen, got %q", got)
+	}
+
+	// 6. SNI with empty hostname
+	sniEmpty := []byte{0x00, 0x00, 0x00, 0x05, 0x00, 0x03, 0x00, 0x00, 0x00}
+	if got, ok := extractClientHelloSNI(buildRawCH(sniEmpty)); ok || got != "" {
+		t.Fatalf("expected empty for empty SNI hostname, got %q", got)
+	}
+
+	// 7. Multiple extensions (dummy extension before + after valid SNI)
+	var multiExts []byte
+	multiExts = append(multiExts, 0x00, 0x17, 0x00, 0x00) // extended_master_secret
+	host := "sub.example.com"
+	sniPayload := append([]byte{0x00, byte(len(host) >> 8), byte(len(host))}, []byte(host)...)
+	var sniHdr [6]byte
+	binary.BigEndian.PutUint16(sniHdr[0:2], 0x0000)
+	binary.BigEndian.PutUint16(sniHdr[2:4], uint16(len(sniPayload)+2))
+	binary.BigEndian.PutUint16(sniHdr[4:6], uint16(len(sniPayload)))
+	multiExts = append(multiExts, sniHdr[:]...)
+	multiExts = append(multiExts, sniPayload...)
+	multiExts = append(multiExts, 0x00, 0x0d, 0x00, 0x02, 0x00, 0x00) // dummy trailing ext
+	if got, ok := extractClientHelloSNI(buildRawCH(multiExts)); !ok || got != host {
+		t.Fatalf("expected %q from multi-extension ClientHello, got %q", host, got)
+	}
+}
+
+func buildRawClientHelloForTest(exts []byte) []byte {
+	var body []byte
+	body = append(body, 0x03, 0x03)             // TLS 1.2 legacy version
+	body = append(body, make([]byte, 32)...)    // client random
+	body = append(body, 0x00)                   // sidLen = 0
+	body = append(body, 0x00, 0x02, 0x13, 0x01) // 1 cipher suite
+	body = append(body, 0x01, 0x00)             // 1 compression method
+	var extLen [2]byte
+	binary.BigEndian.PutUint16(extLen[:], uint16(len(exts)))
+	body = append(body, extLen[:]...)
+	body = append(body, exts...)
+
+	var hs []byte
+	hs = append(hs, 0x01, byte(len(body)>>16), byte(len(body)>>8), byte(len(body)))
+	hs = append(hs, body...)
+
+	var rec []byte
+	rec = append(rec, 0x16, 0x03, 0x01, byte(len(hs)>>8), byte(len(hs)))
+	rec = append(rec, hs...)
+	return rec
+}
+
+func TestExtractClientHelloSNI_DuplicateAndInvalidHostname(t *testing.T) {
+	makeSNIExt := func(entries ...string) []byte {
+		var list []byte
+		for _, host := range entries {
+			list = append(list, 0x00, byte(len(host)>>8), byte(len(host)))
+			list = append(list, []byte(host)...)
+		}
+		var ext []byte
+		ext = append(ext, 0x00, 0x00)
+		var l [2]byte
+		binary.BigEndian.PutUint16(l[:], uint16(len(list)+2))
+		ext = append(ext, l[:]...)
+		binary.BigEndian.PutUint16(l[:], uint16(len(list)))
+		ext = append(ext, l[:]...)
+		ext = append(ext, list...)
+		return ext
+	}
+
+	// Duplicate host_name entries must be rejected
+	if got, ok := extractClientHelloSNI(buildRawClientHelloForTest(makeSNIExt("a.example.com", "b.example.com"))); ok || got != "" {
+		t.Fatalf("expected empty for duplicate host_name entries, got %q", got)
+	}
+
+	// Invalid hostnames (null byte, space, double dot, leading dot)
+	for _, bad := range []string{"bad\x00.com", "bad host.com", "bad..com", ".example.com", "example.com."} {
+		if got, ok := extractClientHelloSNI(buildRawClientHelloForTest(makeSNIExt(bad))); ok || got != "" {
+			t.Fatalf("expected empty for invalid hostname %q, got %q", bad, got)
+		}
+	}
+}
+
+func FuzzExtractClientHelloSNI(f *testing.F) {
+	host := "example.com"
+	list := append([]byte{0x00, byte(len(host) >> 8), byte(len(host))}, []byte(host)...)
+	var validExt []byte
+	validExt = append(validExt, 0x00, 0x00)
+	var l [2]byte
+	binary.BigEndian.PutUint16(l[:], uint16(len(list)+2))
+	validExt = append(validExt, l[:]...)
+	binary.BigEndian.PutUint16(l[:], uint16(len(list)))
+	validExt = append(validExt, l[:]...)
+	validExt = append(validExt, list...)
+
+	f.Add(buildRawClientHelloForTest(validExt))
+	f.Add([]byte{})
+	f.Add([]byte{0x16, 0x03, 0x01})
+	f.Add(make([]byte, 128))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		got, _ := extractClientHelloSNI(data)
+		if got != "" && !isValidSNIHostname(got) {
+			t.Fatalf("parser returned invalid hostname: %q", got)
+		}
+	})
+}
+
+func TestExtractClientHelloSNI_LabelRulesAndDuplicateExt(t *testing.T) {
+	makeSNIExt := func(host string) []byte {
+		list := append([]byte{0x00, byte(len(host) >> 8), byte(len(host))}, []byte(host)...)
+		var ext []byte
+		ext = append(ext, 0x00, 0x00)
+		var l [2]byte
+		binary.BigEndian.PutUint16(l[:], uint16(len(list)+2))
+		ext = append(ext, l[:]...)
+		binary.BigEndian.PutUint16(l[:], uint16(len(list)))
+		ext = append(ext, l[:]...)
+		ext = append(ext, list...)
+		return ext
+	}
+
+	// Leading/trailing hyphen and >63-char label must be rejected
+	longLabel := strings.Repeat("a", 64) + ".com"
+	for _, bad := range []string{"-bad.example.com", "bad-.example.com", longLabel} {
+		if got, ok := extractClientHelloSNI(buildRawClientHelloForTest(makeSNIExt(bad))); ok || got != "" {
+			t.Fatalf("expected empty for invalid label hostname %q, got %q", bad, got)
+		}
+	}
+
+	// Valid 63-char label must be accepted
+	valid63 := strings.Repeat("a", 63) + ".com"
+	if got, ok := extractClientHelloSNI(buildRawClientHelloForTest(makeSNIExt(valid63))); !ok || got != valid63 {
+		t.Fatalf("expected %q for valid 63-char label, got %q", valid63, got)
+	}
+
+	// Two server_name extensions (first empty, second valid) must be rejected
+	emptySNIExt := []byte{0x00, 0x00, 0x00, 0x02, 0x00, 0x00}
+	dupExts := append(emptySNIExt, makeSNIExt("example.com")...)
+	if got, ok := extractClientHelloSNI(buildRawClientHelloForTest(dupExts)); ok || got != "" {
+		t.Fatalf("expected empty for duplicate server_name extensions, got %q", got)
+	}
+}
+
+func TestExtractClientHelloSNI_TLSProtocolRules(t *testing.T) {
+	buildCustom := func(sidLen int, cs []byte, comp []byte, exts []byte) []byte {
+		var body []byte
+		body = append(body, 0x03, 0x03)
+		body = append(body, make([]byte, 32)...)
+		body = append(body, byte(sidLen))
+		body = append(body, make([]byte, sidLen)...)
+		var csLen [2]byte
+		binary.BigEndian.PutUint16(csLen[:], uint16(len(cs)))
+		body = append(body, csLen[:]...)
+		body = append(body, cs...)
+		body = append(body, byte(len(comp)))
+		body = append(body, comp...)
+		var extLen [2]byte
+		binary.BigEndian.PutUint16(extLen[:], uint16(len(exts)))
+		body = append(body, extLen[:]...)
+		body = append(body, exts...)
+
+		var hs []byte
+		hs = append(hs, 0x01, byte(len(body)>>16), byte(len(body)>>8), byte(len(body)))
+		hs = append(hs, body...)
+
+		var rec []byte
+		rec = append(rec, 0x16, 0x03, 0x01, byte(len(hs)>>8), byte(len(hs)))
+		rec = append(rec, hs...)
+		return rec
+	}
+
+	validCS := []byte{0x13, 0x01}
+	validComp := []byte{0x00}
+	validSNI := []byte{0x00, 0x00, 0x00, 0x06, 0x00, 0x04, 0x00, 0x00, 0x01, 'a'}
+
+	// 1. Session ID > 32 bytes must be rejected
+	if got, ok := extractClientHelloSNI(buildCustom(33, validCS, validComp, validSNI)); ok || got != "" {
+		t.Fatalf("expected empty for sidLen=33, got %q", got)
+	}
+	// 2. Cipher suites empty or odd length must be rejected
+	if got, ok := extractClientHelloSNI(buildCustom(0, nil, validComp, validSNI)); ok || got != "" {
+		t.Fatalf("expected empty for empty cipher suites, got %q", got)
+	}
+	if got, ok := extractClientHelloSNI(buildCustom(0, []byte{0x13, 0x01, 0x02}, validComp, validSNI)); ok || got != "" {
+		t.Fatalf("expected empty for odd cipher suite length, got %q", got)
+	}
+	// 3. Compression methods empty must be rejected
+	if got, ok := extractClientHelloSNI(buildCustom(0, validCS, nil, validSNI)); ok || got != "" {
+		t.Fatalf("expected empty for empty compression methods, got %q", got)
+	}
+	// 4. Empty server_name_list (listLen == 0) must be rejected
+	emptyList := []byte{0x00, 0x00, 0x00, 0x02, 0x00, 0x00}
+	if got, ok := extractClientHelloSNI(buildCustom(0, validCS, validComp, emptyList)); ok || got != "" {
+		t.Fatalf("expected empty for empty server_name_list, got %q", got)
+	}
+	// 5. Duplicate non-SNI extension (e.g. 0x0017 extended_master_secret) must be rejected
+	dupOtherExt := append([]byte{0x00, 0x17, 0x00, 0x00, 0x00, 0x17, 0x00, 0x00}, validSNI...)
+	if got, ok := extractClientHelloSNI(buildCustom(0, validCS, validComp, dupOtherExt)); ok || got != "" {
+		t.Fatalf("expected empty for duplicate non-SNI extension, got %q", got)
 	}
 }

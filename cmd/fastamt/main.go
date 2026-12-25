@@ -50,9 +50,51 @@ type statsSnapshot struct {
 	LastSeen int64 `json:"last_seen"`
 }
 
+type replayCache struct {
+	mu      sync.Mutex
+	entries map[[32]byte]time.Time
+	maxSize int
+}
+
+func newReplayCache(maxSize int) *replayCache {
+	if maxSize < 1 {
+		maxSize = 1
+	}
+	return &replayCache{
+		entries: make(map[[32]byte]time.Time),
+		maxSize: maxSize,
+	}
+}
+
+// checkAndAdd returns true if key was already seen and has not expired (replay).
+// expiresAt is derived from the verified ClientHello timestamp (ts + 121s).
+func (rc *replayCache) checkAndAdd(key [32]byte, now, expiresAt time.Time) bool {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+
+	if exp, ok := rc.entries[key]; ok && now.Before(exp) {
+		return true
+	}
+
+	if len(rc.entries) >= rc.maxSize {
+		for k, exp := range rc.entries {
+			if !now.Before(exp) {
+				delete(rc.entries, k)
+			}
+		}
+		if len(rc.entries) >= rc.maxSize {
+			// Hard cap reached: reject to prevent unbounded memory growth
+			return true
+		}
+	}
+	rc.entries[key] = expiresAt
+	return false
+}
+
 type server struct {
 	dcs       map[int]string
 	secrets   []secretEntry
+	replay    *replayCache
 	statsFile string
 	up        atomic.Int64
 	down      atomic.Int64
@@ -65,6 +107,7 @@ func main() {
 		listen      = flag.String("listen", ":8050", "listen address")
 		secret      = flag.String("secret", "", "single secret (backward compatible)")
 		secrets     = flag.String("secrets", "", "comma-separated secrets (hex, dd..., ee<32-hex><hex-domain>)")
+		maxConns    = flag.Int("max-conns", 2048, "maximum concurrent connections")
 		secretsFile = flag.String("secrets-file", "", "path to 0600 file containing secrets (comma or newline separated)")
 		statsPath   = flag.String("stats", "", "optional path to write live stats JSON (0600)")
 		_           = flag.String("sni", "", "optional comma-separated SNI hints")
@@ -80,7 +123,7 @@ func main() {
 	sources := []string{*secret, *secrets}
 	if sf := strings.TrimSpace(*secretsFile); sf != "" {
 		if info, err := os.Stat(sf); err == nil && info.Mode().Perm()&0o077 != 0 {
-			log.Printf("warning: secrets-file %s has loose permissions (%o); recommend 0600", sf, info.Mode().Perm())
+			log.Fatalf("secrets-file %s has insecure permissions (%o); must be 0600 or stricter", sf, info.Mode().Perm())
 		}
 		data, err := os.ReadFile(sf)
 		if err != nil {
@@ -110,6 +153,7 @@ func main() {
 			5: *dc5,
 		},
 		secrets:   parsed,
+		replay:    newReplayCache(10000),
 		statsFile: strings.TrimSpace(*statsPath),
 	}
 
@@ -132,18 +176,29 @@ func main() {
 		_ = ln.Close()
 	}()
 
-	log.Printf("fastamt listening on %s (secrets=%d)", *listen, len(s.secrets))
+	if *maxConns < 1 {
+		log.Fatal("max-conns must be greater than zero")
+	}
+	sem := make(chan struct{}, *maxConns)
+	log.Printf("fastamt listening on %s (secrets=%d max_conns=%d)", *listen, len(s.secrets), *maxConns)
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			select {
-			case <-stopStats:
+			if errors.Is(err, net.ErrClosed) {
 				return
-			default:
-				continue
 			}
+			time.Sleep(50 * time.Millisecond)
+			continue
 		}
-		go s.handle(conn)
+		select {
+		case sem <- struct{}{}:
+			go func(c net.Conn) {
+				defer func() { <-sem }()
+				s.handle(c)
+			}(conn)
+		default:
+			_ = conn.Close()
+		}
 	}
 }
 
@@ -170,7 +225,7 @@ func parseSecrets(list []string) ([]secretEntry, error) {
 			if len(raw) > 34 {
 				db, err := hex.DecodeString(raw[34:])
 				if err != nil || len(db) == 0 {
-					log.Printf("skipping invalid ee secret domain hex for %s: %v", raw[:10], err)
+					log.Printf("skipping invalid ee secret domain hex: %v", err)
 					continue
 				}
 				e.domain = string(db)
@@ -550,6 +605,9 @@ func (c *tlsRecordConn) Write(p []byte) (int, error) {
 }
 
 func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, net.Conn, error) {
+	if firstByte != 0x16 {
+		return secretEntry{}, nil, errors.New("expected tls handshake record")
+	}
 	var rest [4]byte
 	if _, err := io.ReadFull(conn, rest[:]); err != nil {
 		return secretEntry{}, nil, err
@@ -593,10 +651,14 @@ func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, n
 		zeroed[i] = 0
 	}
 
-	sni := extractClientHelloSNI(fullRec)
+	sni, valid := extractClientHelloSNI(fullRec)
+	if !valid {
+		return secretEntry{}, nil, errors.New("invalid ClientHello")
+	}
 	now := time.Now().Unix()
 
 	var matched secretEntry
+	var matchedTS int64
 	found := false
 	for _, cand := range s.secrets {
 		if !cand.isEE {
@@ -625,11 +687,19 @@ func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, n
 			continue
 		}
 		matched = cand
+		matchedTS = ts
 		found = true
 		break
 	}
 	if !found {
 		return secretEntry{}, nil, errors.New("no matching ee secret")
+	}
+	if s.replay != nil {
+		var rk [32]byte
+		copy(rk[:], clientRandom[:32])
+		if s.replay.checkAndAdd(rk, time.Now(), time.Unix(matchedTS+121, 0)) {
+			return secretEntry{}, nil, errors.New("replayed Fake-TLS ClientHello")
+		}
 	}
 
 	// Build TLS 1.3 ServerHello with supported_versions extension + key_share placeholder
@@ -695,61 +765,155 @@ func (s *server) handshakeFakeTLS(conn net.Conn, firstByte byte) (secretEntry, n
 	return matched, &tlsRecordConn{Conn: conn}, nil
 }
 
-func extractClientHelloSNI(rec []byte) string {
-	// TLS record header (5) + Handshake header (4) + version (2) + random (32) = 43
-	if len(rec) < 44 {
-		return ""
+func isValidSNIHostname(name string) bool {
+	if len(name) == 0 || len(name) > 253 {
+		return false
 	}
-	idx := 43
-	sessLen := int(rec[idx])
-	idx += 1 + sessLen
-	if idx+2 > len(rec) {
-		return ""
-	}
-	csLen := int(binary.BigEndian.Uint16(rec[idx : idx+2]))
-	idx += 2 + csLen
-	if idx+1 > len(rec) {
-		return ""
-	}
-	compLen := int(rec[idx])
-	idx += 1 + compLen
-	if idx+2 > len(rec) {
-		return ""
-	}
-	extTotal := int(binary.BigEndian.Uint16(rec[idx : idx+2]))
-	idx += 2
-	end := idx + extTotal
-	if end > len(rec) {
-		end = len(rec)
-	}
-	for idx+4 <= end {
-		extType := binary.BigEndian.Uint16(rec[idx : idx+2])
-		extLen := int(binary.BigEndian.Uint16(rec[idx+2 : idx+4]))
-		idx += 4
-		if idx+extLen > end {
-			break
+	labels := strings.Split(name, ".")
+	for _, label := range labels {
+		if len(label) == 0 || len(label) > 63 {
+			return false
 		}
-		if extType == 0x0000 && extLen >= 5 { // server_name
-			listLen := int(binary.BigEndian.Uint16(rec[idx : idx+2]))
-			p := idx + 2
-			listEnd := p + listLen
-			if listEnd > idx+extLen {
-				listEnd = idx + extLen
+		if label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			valid := (c >= 'a' && c <= 'z') ||
+				(c >= 'A' && c <= 'Z') ||
+				(c >= '0' && c <= '9') ||
+				c == '-'
+			if !valid {
+				return false
 			}
-			for p+3 <= listEnd {
-				nameType := rec[p]
-				nameLen := int(binary.BigEndian.Uint16(rec[p+1 : p+3]))
-				p += 3
-				if p+nameLen > listEnd {
-					break
+		}
+	}
+	return true
+}
+
+// extractClientHelloSNI parses a single complete TLS ClientHello record.
+// Contract: rec must contain exactly one full TLS Handshake record (no trailing/coalesced records).
+func extractClientHelloSNI(rec []byte) (string, bool) {
+	// TLS record header (5) + Handshake header (4) + version (2) + random (32) + sidLen (1)
+	if len(rec) < 44 {
+		return "", false
+	}
+	// 1. Validate TLS Record header length strictly
+	if rec[0] != 0x16 {
+		return "", false
+	}
+	recLen := int(binary.BigEndian.Uint16(rec[3:5]))
+	if recLen != len(rec)-5 {
+		return "", false
+	}
+
+	// 2. Validate Handshake header type (ClientHello=0x01) and 24-bit length strictly
+	if rec[5] != 0x01 {
+		return "", false
+	}
+	hsLen := int(rec[6])<<16 | int(rec[7])<<8 | int(rec[8])
+	if hsLen != recLen-4 {
+		return "", false
+	}
+
+	pos := 43
+	sidLen := int(rec[pos])
+	pos++
+	if sidLen > 32 || pos+sidLen > len(rec) {
+		return "", false
+	}
+	pos += sidLen
+
+	if pos+2 > len(rec) {
+		return "", false
+	}
+	csLen := int(binary.BigEndian.Uint16(rec[pos : pos+2]))
+	pos += 2
+	if csLen <= 0 || csLen%2 != 0 || pos+csLen > len(rec) {
+		return "", false
+	}
+	pos += csLen
+
+	if pos+1 > len(rec) {
+		return "", false
+	}
+	compLen := int(rec[pos])
+	pos++
+	if compLen <= 0 || pos+compLen > len(rec) {
+		return "", false
+	}
+	pos += compLen
+
+	if pos+2 > len(rec) {
+		return "", false
+	}
+	extLen := int(binary.BigEndian.Uint16(rec[pos : pos+2]))
+	pos += 2
+	// Strict: extensions block must end exactly at the end of the single ClientHello record
+	if pos+extLen != len(rec) {
+		return "", false
+	}
+	extEnd := pos + extLen
+
+	var foundSNI string
+	seenExts := make(map[uint16]struct{})
+	seenHostName := false
+	for pos < extEnd {
+		if pos+4 > extEnd {
+			return "", false
+		}
+		eType := binary.BigEndian.Uint16(rec[pos : pos+2])
+		eLen := int(binary.BigEndian.Uint16(rec[pos+2 : pos+4]))
+		pos += 4
+		if pos+eLen > extEnd {
+			return "", false
+		}
+		if _, dup := seenExts[eType]; dup {
+			return "", false
+		}
+		seenExts[eType] = struct{}{}
+		if eType == 0x0000 { // server_name
+			if eLen < 2 {
+				return "", false
+			}
+			listLen := int(binary.BigEndian.Uint16(rec[pos : pos+2]))
+			if listLen == 0 || listLen+2 != eLen {
+				return "", false
+			}
+			sniPos := pos + 2
+			sniEnd := sniPos + listLen
+			for sniPos < sniEnd {
+				if sniPos+3 > sniEnd {
+					return "", false
+				}
+				nameType := rec[sniPos]
+				nameLen := int(binary.BigEndian.Uint16(rec[sniPos+1 : sniPos+3]))
+				sniPos += 3
+				if sniPos+nameLen > sniEnd {
+					return "", false
 				}
 				if nameType == 0x00 {
-					return string(rec[p : p+nameLen])
+					// RFC 6066: server_name_list must not contain duplicate host_name entries
+					if seenHostName {
+						return "", false
+					}
+					host := string(rec[sniPos : sniPos+nameLen])
+					if !isValidSNIHostname(host) {
+						return "", false
+					}
+					foundSNI = host
+					seenHostName = true
 				}
-				p += nameLen
+				sniPos += nameLen
+			}
+			if sniPos != sniEnd {
+				return "", false
 			}
 		}
-		idx += extLen
+		pos += eLen
 	}
-	return ""
+	if pos != extEnd {
+		return "", false
+	}
+	return foundSNI, true
 }
