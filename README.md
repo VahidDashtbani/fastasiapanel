@@ -112,7 +112,7 @@ fastasian log             # مشاهده زنده لاگ‌های سرویس
 | `FAP_BASE_PATH` | `/` | مسیر مخفی ورود به پنل (مثلاً `/x7k2p9`) |
 | `FAP_ADMIN_USER` / `FAP_ADMIN_PASS` | `admin` / - | نام کاربری و رمز عبور اولیه ادمین |
 | `FAP_PUBLIC_HOST` | هاست درخواست | دامنه یا IP عمومی برای ساخت لینک کلاینت‌ها و ساب |
-| `FAP_DB_TYPE` | `sqlite` | نوع دیتابیس (`sqlite` یا `postgres`) |
+| `FAP_DB_TYPE` | `sqlite` `PosgreSQL`| نوع دیتابیس (`sqlite` یا `postgres`) |
 | `FAP_DB_PATH` | `/etc/fastasiapanel/fastasiapanel.db` | مسیر فایل دیتابیس SQLite |
 | `FAP_DB_DSN` | - | رشته اتصال دیتابیس PostgreSQL |
 | `FAP_XRAY_BIN` | `/usr/local/fastasiapanel/bin/xray` | مسیر فایل اجرایی هسته Xray |
