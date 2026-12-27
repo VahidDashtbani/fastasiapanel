@@ -177,6 +177,20 @@ install_xray_core() {
     local dl_url="https://github.com/XTLS/Xray-core/releases/download/${xray_tag}/${zip_name}"
 
     curl -fL --progress-bar "${dl_url}" -o "${tmp_xray}/${zip_name}"
+    curl -fsSL "${dl_url}.dgst" -o "${tmp_xray}/${zip_name}.dgst" || {
+        rm -rf "${tmp_xray}"
+        log_err "Failed to download Xray checksum (.dgst)."
+        exit 1
+    }
+    local expected_sha actual_sha
+    expected_sha="$(grep -iE "^SHA2-256=" "${tmp_xray}/${zip_name}.dgst" | head -n1 | cut -d= -f2 | tr -d "[:space:]")"
+    [[ -z "${expected_sha}" ]] && { rm -rf "${tmp_xray}"; log_err "SHA2-256 entry missing in Xray .dgst."; exit 1; }
+    actual_sha="$(sha256sum "${tmp_xray}/${zip_name}" | awk '{print $1}')"
+    if [[ "${expected_sha,,}" != "${actual_sha,,}" ]]; then
+        rm -rf "${tmp_xray}"
+        log_err "Xray checksum mismatch (expected ${expected_sha}, got ${actual_sha})."
+        exit 1
+    fi
     unzip -q "${tmp_xray}/${zip_name}" -d "${tmp_xray}"
 
     if [[ ! -f "${tmp_xray}/xray" ]]; then
@@ -399,7 +413,7 @@ setup_ssl_certificate() {
             "${acme_bin}" --installcert --force -d "${SSL_DOMAIN}" \
                 --key-file "${cert_dir}/privkey.pem" \
                 --fullchain-file "${cert_dir}/fullchain.pem" \
-                --reloadcmd "systemctl restart ${APP_NAME}"
+                --reloadcmd "chown ${APP_NAME}:${APP_NAME} ${cert_dir}/privkey.pem ${cert_dir}/fullchain.pem && chmod 600 ${cert_dir}/privkey.pem && chmod 644 ${cert_dir}/fullchain.pem && systemctl restart ${APP_NAME}"
             SSL_CERT_PATH="${cert_dir}/fullchain.pem"
             SSL_KEY_PATH="${cert_dir}/privkey.pem"
             log_info "Domain SSL certificate installed successfully."
@@ -432,7 +446,7 @@ setup_ssl_certificate() {
             "${acme_bin}" --installcert --force -d "${SERVER_IP}" \
                 --key-file "${cert_dir}/privkey.pem" \
                 --fullchain-file "${cert_dir}/fullchain.pem" \
-                --reloadcmd "systemctl restart ${APP_NAME}"
+                --reloadcmd "chown ${APP_NAME}:${APP_NAME} ${cert_dir}/privkey.pem ${cert_dir}/fullchain.pem && chmod 600 ${cert_dir}/privkey.pem && chmod 644 ${cert_dir}/fullchain.pem && systemctl restart ${APP_NAME}"
             SSL_CERT_PATH="${cert_dir}/fullchain.pem"
             SSL_KEY_PATH="${cert_dir}/privkey.pem"
             log_info "IP SSL certificate installed successfully."

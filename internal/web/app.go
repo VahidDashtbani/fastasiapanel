@@ -328,9 +328,6 @@ func (a *App) Handler() http.Handler {
 	mux.HandleFunc("GET "+b+"/api/nodes/sync/status", a.protect("system:read", a.getNodeSyncStatus))
 	mux.HandleFunc("POST "+b+"/api/nodes/sync/broadcast", req(a.broadcastNodeSync))
 	mux.HandleFunc("POST "+b+"/api/nodes/sync/receive", a.receiveNodeSync)
-	if b != "" {
-		mux.HandleFunc("POST /api/nodes/sync/receive", a.receiveNodeSync)
-	}
 
 	mux.HandleFunc("GET "+b+"/api/inbounds", a.protect("inbounds:read", a.listInbounds))
 	mux.HandleFunc("POST "+b+"/api/inbounds", a.protect("inbounds:write", a.createInbound))

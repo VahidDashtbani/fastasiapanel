@@ -302,6 +302,19 @@ INSTALLED_TAG="${INSTALLED_REL_TAG:-source-main}"
 UPDATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 STATEEOF
 
+migrate_service_hardening() {
+  if ! id -u "${APP_NAME}" >/dev/null 2>&1; then
+    useradd --system --no-create-home --shell /usr/sbin/nologin "${APP_NAME}"
+  fi
+  chown -R "${APP_NAME}:${APP_NAME}" "${INSTALL_DIR}" "${CONFIG_DIR}"
+  if [[ -f "${SERVICE_FILE}" ]]; then
+    if ! grep -q "^User=" "${SERVICE_FILE}"; then
+      sed -i "/^\[Service\]/a User=${APP_NAME}\nGroup=${APP_NAME}\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=true\nReadWritePaths=${INSTALL_DIR} ${CONFIG_DIR}\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE" "${SERVICE_FILE}"
+    fi
+  fi
+}
+
+migrate_service_hardening
 systemctl daemon-reload >/dev/null 2>&1 || true
 systemctl enable "${SERVICE_NAME}" >/dev/null 2>&1 || true
 systemctl start "${SERVICE_NAME}"
