@@ -51,7 +51,7 @@ fastasian log             # Follow live service logs
 | `FAP_BASE_PATH` | `/` | Secret web base path (e.g., `/x7k2p9`) |
 | `FAP_ADMIN_USER` / `FAP_ADMIN_PASS` | `admin` / - | Initial administrator credentials |
 | `FAP_PUBLIC_HOST` | Request host | Public domain or IP used in client & subscription links |
-| `FAP_DB_TYPE` | `sqlite` | Database backend (`sqlite` or `postgres`) |
+| `FAP_DB_TYPE` | `sqlite` `PosgreSQL`| Database backend (`sqlite` or `postgres`) |
 | `FAP_DB_PATH` | `/etc/fastasiapanel/fastasiapanel.db` | SQLite database file path |
 | `FAP_DB_DSN` | - | PostgreSQL connection string |
 | `FAP_XRAY_BIN` | `/usr/local/fastasiapanel/bin/xray` | Path to Xray core binary |
