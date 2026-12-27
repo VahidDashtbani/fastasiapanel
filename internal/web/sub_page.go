@@ -20,6 +20,7 @@ type subStatusPageData struct {
 	DownloadText string
 	ProgressPct  int
 	RawPayload   string
+	CSPNonce     string
 }
 
 func formatBytesEN(b int64) string {
@@ -372,7 +373,7 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
   <div id="toast" class="toast">Copied</div>
 
   <script id="rawSubPayload" type="application/json">{{.RawPayload}}</script>
-  <script>
+  <script nonce="{{.CSPNonce}}">
     (function () {
       var ALLOWED_SCHEMES = [
         "vmess", "vless", "trojan", "ss", "ssr",
@@ -1043,7 +1044,7 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
     border: 1px solid rgba(255, 255, 255, 0.12);
   }
 </style>
-<script>
+<script nonce="{{.CSPNonce}}">
 /* === FAP_SMART_SUB_ENHANCER === */
 (function () {
   var NAME = "FastAsian";
@@ -1256,6 +1257,7 @@ var subStatusTemplate = template.Must(template.New("subStatus").Parse(`<!DOCTYPE
 func renderSubStatusPage(w http.ResponseWriter, r *http.Request, data subStatusPageData) {
 	_ = r
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	data.CSPNonce = cspNonceFromContext(r.Context())
 	if err := subStatusTemplate.Execute(w, data); err != nil {
 		http.Error(w, "failed to render subscription page", http.StatusInternalServerError)
 	}

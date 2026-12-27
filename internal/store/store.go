@@ -457,6 +457,12 @@ func HashAPIToken(raw string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
+func (s *Store) ValidateAPIToken(rawToken, requiredScope string, nowMs int64) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return ValidateAPIToken(&s.state, rawToken, requiredScope, nowMs)
+}
+
 func ValidateAPIToken(st *State, rawToken, requiredScope string, nowMs int64) bool {
 	if rawToken == "" {
 		return false

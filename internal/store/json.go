@@ -31,14 +31,38 @@ func (j *jsonBackend) Save(_, next State) error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(j.path), 0700); err != nil {
+	dir := filepath.Dir(j.path)
+	if err = os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	tmp := j.path + ".tmp"
-	if err = os.WriteFile(tmp, b, 0600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, j.path)
+	if _, err = f.Write(b); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err = f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err = os.Rename(tmp, j.path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+	return nil
 }
 
 func (j *jsonBackend) Close() error { return nil }

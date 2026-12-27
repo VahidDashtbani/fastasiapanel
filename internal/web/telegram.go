@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"fastasiapanel/internal/store"
+	"log"
 )
 
 type tgBotWorker struct {
@@ -321,7 +322,7 @@ func (w *tgBotWorker) handleCallback(token string, chatID, msgID int64, data str
 
 	case strings.HasPrefix(data, "cl:toggle:"):
 		cid := strings.TrimPrefix(data, "cl:toggle:")
-		_ = w.app.st.Update(func(s *store.State) error {
+		if err := w.app.st.Update(func(s *store.State) error {
 			for i := range s.Clients {
 				if s.Clients[i].ID == cid {
 					s.Clients[i].Enable = !s.Clients[i].Enable
@@ -329,13 +330,15 @@ func (w *tgBotWorker) handleCallback(token string, chatID, msgID int64, data str
 				}
 			}
 			return errNotFound
-		})
+		}); err != nil {
+			log.Printf("store update failed in telegram.go:332: %v", err)
+		}
 		w.app.xr.Schedule()
 		w.sendClientDetail(token, chatID, cid)
 
 	case strings.HasPrefix(data, "cl:reset:"):
 		cid := strings.TrimPrefix(data, "cl:reset:")
-		_ = w.app.st.Update(func(s *store.State) error {
+		if err := w.app.st.Update(func(s *store.State) error {
 			for i := range s.Clients {
 				if s.Clients[i].ID == cid {
 					s.Clients[i].Up = 0
@@ -345,7 +348,9 @@ func (w *tgBotWorker) handleCallback(token string, chatID, msgID int64, data str
 				}
 			}
 			return errNotFound
-		})
+		}); err != nil {
+			log.Printf("store update failed in telegram.go:348: %v", err)
+		}
 		w.app.xr.Schedule()
 		_ = w.sendMessage(token, chatID, "✅ Client traffic reset to 0.", nil)
 		w.sendClientDetail(token, chatID, cid)
@@ -353,7 +358,7 @@ func (w *tgBotWorker) handleCallback(token string, chatID, msgID int64, data str
 	case strings.HasPrefix(data, "cl:ext30:"):
 		cid := strings.TrimPrefix(data, "cl:ext30:")
 		addMs := int64(30) * 86400 * 1000
-		_ = w.app.st.Update(func(s *store.State) error {
+		if err := w.app.st.Update(func(s *store.State) error {
 			for i := range s.Clients {
 				if s.Clients[i].ID == cid {
 					cur := s.Clients[i].ExpiryAt
@@ -368,14 +373,16 @@ func (w *tgBotWorker) handleCallback(token string, chatID, msgID int64, data str
 				}
 			}
 			return errNotFound
-		})
+		}); err != nil {
+			log.Printf("store update failed in telegram.go:371: %v", err)
+		}
 		w.app.xr.Schedule()
 		_ = w.sendMessage(token, chatID, "✅ Extended client expiry by +30 days.", nil)
 		w.sendClientDetail(token, chatID, cid)
 
 	case strings.HasPrefix(data, "cl:del:"):
 		cid := strings.TrimPrefix(data, "cl:del:")
-		_ = w.app.st.Update(func(s *store.State) error {
+		if err := w.app.st.Update(func(s *store.State) error {
 			out := s.Clients[:0]
 			for _, c := range s.Clients {
 				if c.ID != cid {
@@ -384,7 +391,9 @@ func (w *tgBotWorker) handleCallback(token string, chatID, msgID int64, data str
 			}
 			s.Clients = out
 			return nil
-		})
+		}); err != nil {
+			log.Printf("store update failed in telegram.go:387: %v", err)
+		}
 		w.app.xr.Schedule()
 		_ = w.sendMessage(token, chatID, "🗑 Client deleted.", mainMenuMarkup())
 	}

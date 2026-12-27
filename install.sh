@@ -240,12 +240,12 @@ download_and_install_binary() {
 
     curl -fL --progress-bar "${base_url}/${asset_name}" -o "${archive_path}"
 
-    if curl -fsSL "${base_url}/${asset_name}.sha256" -o "${sha_path}" 2>/dev/null && [[ -s "${sha_path}" ]]; then
-        log_info "Verifying SHA256 checksum..."
-        (cd "${tmp_dir}" && sha256sum -c "${asset_name}.sha256")
-    else
-        log_warn "No checksum published for this release, skipping verification"
+    if ! curl -fsSL "${base_url}/${asset_name}.sha256" -o "${sha_path}" 2>/dev/null || [[ ! -s "${sha_path}" ]]; then
+        log_error "Missing SHA256 checksum for ${asset_name}; aborting installation"
+        exit 1
     fi
+    log_info "Verifying SHA256 checksum..."
+    (cd "${tmp_dir}" && sha256sum -c "${asset_name}.sha256")
 
     tar -xzf "${archive_path}" -C "${tmp_dir}"
 
@@ -521,6 +521,13 @@ configure_firewall_port() {
 }
 
 setup_systemd_service() {
+    local svc_user="${APP_USER:-fastasiapanel}"
+    if ! id -u "${svc_user}" >/dev/null 2>&1; then
+        useradd --system --no-create-home --shell /usr/sbin/nologin "${svc_user}"
+    fi
+    mkdir -p "${APP_DIR}" "${CONFIG_DIR}"
+    chown -R "${svc_user}:${svc_user}" "${APP_DIR}" "${CONFIG_DIR}"
+
     cat > "${SERVICE_FILE}" <<EOF
 [Unit]
 Description=FastAsiaPanel Xray Management Web Panel
@@ -528,12 +535,21 @@ After=network.target nss-lookup.target
 
 [Service]
 Type=simple
+User=${svc_user}
+Group=${svc_user}
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=-${ENV_FILE}
 ExecStart=${BIN_PATH}
 Restart=on-failure
 RestartSec=3s
 LimitNOFILE=1048576
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=${APP_DIR} ${CONFIG_DIR}
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 
 [Install]
 WantedBy=multi-user.target

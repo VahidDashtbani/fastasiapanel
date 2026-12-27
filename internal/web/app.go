@@ -27,6 +27,10 @@ import (
 	"fastasiapanel/internal/config"
 	"fastasiapanel/internal/store"
 	"fastasiapanel/internal/xray"
+
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 )
 
 var (
@@ -50,12 +54,14 @@ var errNoMigration = errors.New("no migration needed")
 
 func New(cfg config.Config, st *store.Store, au *auth.Manager, xr *xray.Manager, assets fs.FS, version string) *App {
 	app := &App{cfg: cfg, st: st, au: au, xr: xr, assets: assets, version: version, started: time.Now()}
-	_ = app.st.Update(func(s *store.State) error {
+	if err := app.st.Update(func(s *store.State) error {
 		if !store.MigrateAPITokens(s) {
 			return errNoMigration
 		}
 		return nil
-	})
+	}); err != nil {
+		log.Printf("store update failed in app.go:62: %v", err)
+	}
 	app.startTelegramBot()
 	app.startPendingReloadWorker()
 	return app
@@ -199,6 +205,31 @@ func (a *App) subBaseURL(r *http.Request) string {
 	return fmt.Sprintf("%s://%s%s/sub", scheme, host, base)
 }
 
+type cspNonceKey struct{}
+
+func cspNonceFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(cspNonceKey{}).(string); ok {
+		return v
+	}
+	return ""
+}
+
+func isBlockedNodeAddr(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return true
+	}
+	host := u.Hostname()
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
 func (a *App) secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -207,7 +238,11 @@ func (a *App) secure(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		scriptSrc := "'self'"
 		if strings.Contains(r.URL.Path, "/sub/") {
-			scriptSrc = "'self' 'unsafe-inline'"
+			var nb [16]byte
+			_, _ = rand.Read(nb[:])
+			nonce := hex.EncodeToString(nb[:])
+			r = r.WithContext(context.WithValue(r.Context(), cspNonceKey{}, nonce))
+			scriptSrc = "'self' 'nonce-" + nonce + "'"
 		}
 		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; script-src "+scriptSrc+"; connect-src 'self' https://api.github.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		if a.cfg.SecureCookies {
@@ -231,8 +266,7 @@ func extractBearer(r *http.Request) string {
 func (a *App) protect(scope string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if tok := extractBearer(r); tok != "" {
-			st := a.st.Snapshot()
-			if store.ValidateAPIToken(&st, tok, scope, time.Now().UnixMilli()) {
+			if a.st.ValidateAPIToken(tok, scope, time.Now().UnixMilli()) {
 				next(w, r)
 				return
 			}
@@ -811,427 +845,6 @@ func (a *App) views(st store.State, host string, subBase string) []inboundView {
 		out = append(out, v)
 	}
 	return out
-}
-
-func (a *App) listInbounds(w http.ResponseWriter, r *http.Request) {
-	reply(w, http.StatusOK, a.views(a.st.Snapshot(), a.host(r), a.subBaseURL(r)))
-}
-
-func inboundFromReq(req inboundReq) (store.Inbound, error) {
-	o := req.Options
-	if o.Network == "" {
-		o.Network = "tcp"
-	}
-	if o.Security == "" {
-		o.Security = "none"
-	}
-	xray.Normalize(req.Protocol, &o)
-	if o.Security == "reality" {
-		if o.Reality.PrivateKey == "" {
-			priv, pub, err := xray.GenerateRealityKeys()
-			if err != nil {
-				return store.Inbound{}, err
-			}
-			o.Reality.PrivateKey, o.Reality.PublicKey = priv, pub
-		} else if o.Reality.PublicKey == "" {
-			pub, err := xray.PublicFromPrivate(o.Reality.PrivateKey)
-			if err != nil {
-				return store.Inbound{}, errors.New("reality private key is invalid")
-			}
-			o.Reality.PublicKey = pub
-		}
-		if o.Reality.ShortID == "" {
-			o.Reality.ShortID = xray.NewShortID()
-		}
-	}
-	raw, err := json.Marshal(o)
-	if err != nil {
-		return store.Inbound{}, err
-	}
-	in := store.Inbound{
-		Remark: strings.TrimSpace(req.Remark), Protocol: req.Protocol, Listen: strings.TrimSpace(req.Listen),
-		Port: req.Port, Enable: true, TotalBytes: req.TotalBytes, ExpiryAt: req.ExpiryAt, Raw: raw,
-	}
-	if req.Enable != nil {
-		in.Enable = *req.Enable
-	}
-	if err := xray.ValidateInbound(in, o); err != nil {
-		return in, err
-	}
-	return in, nil
-}
-
-func (a *App) createInbound(w http.ResponseWriter, r *http.Request) {
-	var req inboundReq
-	if !decode(w, r, &req) {
-		return
-	}
-	in, err := inboundFromReq(req)
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	id, err := store.NewID()
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "id generation failed")
-		return
-	}
-	now := time.Now().UTC()
-	in.ID, in.Tag, in.CreatedAt, in.UpdatedAt = id, "in-"+id[:8], now, now
-	err = a.st.Update(func(s *store.State) error {
-		for _, o := range s.Inbounds {
-			if o.Port == in.Port {
-				return errPortUsed
-			}
-		}
-		s.Inbounds = append(s.Inbounds, in)
-		return nil
-	})
-	if errors.Is(err, errPortUsed) {
-		fail(w, http.StatusConflict, err.Error())
-		return
-	}
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "could not save")
-		return
-	}
-	a.xr.Schedule()
-	reply(w, http.StatusCreated, map[string]string{"id": id})
-}
-
-func (a *App) updateInbound(w http.ResponseWriter, r *http.Request) {
-	var req inboundReq
-	if !decode(w, r, &req) {
-		return
-	}
-	next, err := inboundFromReq(req)
-	if err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	id := r.PathValue("id")
-	err = a.st.Update(func(s *store.State) error {
-		i, cur := store.FindInbound(s, id)
-		if cur == nil {
-			return errNotFound
-		}
-		for _, o := range s.Inbounds {
-			if o.ID != id && o.Port == next.Port {
-				return errPortUsed
-			}
-		}
-		next.ID, next.Tag, next.Up, next.Down, next.CreatedAt, next.UpdatedAt = cur.ID, cur.Tag, cur.Up, cur.Down, cur.CreatedAt, time.Now().UTC()
-		s.Inbounds[i] = next
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"ok": true})
-}
-
-func (a *App) toggleInbound(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var state bool
-	err := a.st.Update(func(s *store.State) error {
-		_, in := store.FindInbound(s, id)
-		if in == nil {
-			return errNotFound
-		}
-		in.Enable = !in.Enable
-		in.UpdatedAt = time.Now().UTC()
-		state = in.Enable
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"enable": state})
-}
-
-func (a *App) resetInbound(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	err := a.st.Update(func(s *store.State) error {
-		_, in := store.FindInbound(s, id)
-		if in == nil {
-			return errNotFound
-		}
-		in.Up, in.Down = 0, 0
-		for i := range s.Clients {
-			if s.Clients[i].InboundID == id {
-				s.Clients[i].Up = 0
-				s.Clients[i].Down = 0
-			}
-		}
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"ok": true})
-}
-
-func (a *App) resetAllTraffic(w http.ResponseWriter, r *http.Request) {
-	err := a.st.Update(func(s *store.State) error {
-		for i := range s.Inbounds {
-			s.Inbounds[i].Up, s.Inbounds[i].Down = 0, 0
-		}
-		for i := range s.Clients {
-			s.Clients[i].Up, s.Clients[i].Down = 0, 0
-		}
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"ok": true})
-}
-
-func (a *App) deleteInbound(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	err := a.st.Update(func(s *store.State) error {
-		i, in := store.FindInbound(s, id)
-		if in == nil {
-			return errNotFound
-		}
-		s.Inbounds = append(s.Inbounds[:i], s.Inbounds[i+1:]...)
-		kept := s.Clients[:0]
-		for _, c := range s.Clients {
-			if c.InboundID != id {
-				kept = append(kept, c)
-			}
-		}
-		s.Clients = kept
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"ok": true})
-}
-
-func (a *App) finish(w http.ResponseWriter, err error, ok any) {
-	switch {
-	case errors.Is(err, errNotFound):
-		fail(w, http.StatusNotFound, err.Error())
-	case errors.Is(err, errPortUsed), errors.Is(err, errEmailUsed):
-		fail(w, http.StatusConflict, err.Error())
-	case errors.Is(err, errBadInbound):
-		fail(w, http.StatusBadRequest, err.Error())
-	case err != nil:
-		fail(w, http.StatusBadRequest, err.Error())
-	default:
-		a.xr.Schedule()
-		reply(w, http.StatusOK, ok)
-	}
-}
-
-func normalizeMTProtoSecret(raw string) string {
-	s := strings.ToLower(strings.TrimSpace(raw))
-	if strings.HasPrefix(s, "ee") && len(s) >= 34 {
-		return s
-	}
-	return strings.ReplaceAll(s, "-", "")
-}
-
-func validateClient(req *clientReq) error {
-	req.Email = strings.TrimSpace(req.Email)
-	if req.Email == "" || len(req.Email) > 64 {
-		return errors.New("email must be 1 to 64 characters")
-	}
-	if !regexp.MustCompile(`^[A-Za-z0-9._@+-]{1,64}$`).MatchString(req.Email) {
-		return errors.New("email must not contain spaces or the characters > # / ?")
-	}
-	if req.TotalBytes < 0 {
-		return errors.New("total bytes must not be negative")
-	}
-	if req.LimitIP < 0 || req.Reset < 0 {
-		return errors.New("limit_ip and reset must not be negative")
-	}
-	return nil
-}
-
-func emailTaken(s *store.State, email, except string) bool {
-	for _, c := range s.Clients {
-		if c.Email == email && c.ID != except {
-			return true
-		}
-	}
-	return false
-}
-
-func (a *App) createClient(w http.ResponseWriter, r *http.Request) {
-	var req clientReq
-	if !decode(w, r, &req) {
-		return
-	}
-	if err := validateClient(&req); err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	count := req.BulkCount
-	if count <= 0 {
-		count = 1
-	}
-	if count > 200 {
-		fail(w, http.StatusBadRequest, "bulk_count cannot exceed 200")
-		return
-	}
-
-	var firstID string
-	err := a.st.Update(func(s *store.State) error {
-		_, in := store.FindInbound(s, req.InboundID)
-		if in == nil {
-			return errBadInbound
-		}
-		o, _ := xray.ParseOptions(in.Raw)
-		if err := xray.ValidateFlow(*in, o, req.Flow); err != nil {
-			return err
-		}
-		enable := true
-		if req.Enable != nil {
-			enable = *req.Enable
-		}
-		now := time.Now().UTC()
-		for n := 0; n < count; n++ {
-			email := req.Email
-			if count > 1 {
-				email = req.Email + "-" + strconv.Itoa(n+1)
-			}
-			if emailTaken(s, email, "") {
-				return errEmailUsed
-			}
-			id, err := store.NewID()
-			if err != nil {
-				return err
-			}
-			if firstID == "" {
-				firstID = id
-			}
-			subID := strings.TrimSpace(req.SubID)
-			if subID == "" || count > 1 {
-				subID, _ = store.NewSubID()
-			}
-			uuid := strings.TrimSpace(req.UUID)
-			pass := ""
-			if strings.EqualFold(strings.TrimSpace(in.Protocol), "wireguard") {
-				if pub, err := xray.DeriveWGPublicKey(uuid); err == nil && count == 1 {
-					pass = pub
-				} else {
-					var kerr error
-					uuid, pass, kerr = xray.NewWGKeypair()
-					if kerr != nil {
-						return kerr
-					}
-				}
-			} else if uuid == "" || count > 1 {
-				uuid = xray.NewCredential(in.Protocol)
-			}
-			s.Clients = append(s.Clients, store.Client{
-				ID: id, InboundID: in.ID, Email: email,
-				Config: xray.EncodeClientConfig(req.Flow), Flow: req.Flow,
-				UUID: uuid, Password: pass, SubID: subID, TgID: strings.TrimSpace(req.TgID),
-				QuotaGroup: strings.TrimSpace(req.QuotaGroup), HWID: strings.TrimSpace(req.HWID),
-				Comment: strings.TrimSpace(req.Comment), Enable: enable,
-				TotalBytes: req.TotalBytes, ExpiryAt: req.ExpiryAt,
-				LimitIP: req.LimitIP, Reset: req.Reset, CreatedAt: now,
-			})
-		}
-		store.EnforceQuotaGroups(s)
-		return nil
-	})
-	if err != nil {
-		a.finish(w, err, nil)
-		return
-	}
-	a.xr.Schedule()
-	reply(w, http.StatusCreated, map[string]string{"id": firstID})
-}
-
-func (a *App) updateClient(w http.ResponseWriter, r *http.Request) {
-	var req clientReq
-	if !decode(w, r, &req) {
-		return
-	}
-	if err := validateClient(&req); err != nil {
-		fail(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	id := r.PathValue("id")
-	err := a.st.Update(func(s *store.State) error {
-		_, c := store.FindClient(s, id)
-		if c == nil {
-			return errNotFound
-		}
-		_, in := store.FindInbound(s, c.InboundID)
-		if in == nil {
-			return errBadInbound
-		}
-		o, _ := xray.ParseOptions(in.Raw)
-		if err := xray.ValidateFlow(*in, o, req.Flow); err != nil {
-			return err
-		}
-		if emailTaken(s, req.Email, id) {
-			return errEmailUsed
-		}
-		c.Email = req.Email
-		c.TotalBytes = req.TotalBytes
-		c.ExpiryAt = req.ExpiryAt
-		c.LimitIP = req.LimitIP
-		c.Reset = req.Reset
-		c.TgID = strings.TrimSpace(req.TgID)
-		c.QuotaGroup = strings.TrimSpace(req.QuotaGroup)
-		c.HWID = strings.TrimSpace(req.HWID)
-		c.Comment = strings.TrimSpace(req.Comment)
-		c.Flow = req.Flow
-		c.Config = xray.EncodeClientConfig(req.Flow)
-		if u := strings.TrimSpace(req.UUID); u != "" {
-			c.UUID = u
-			if in.Protocol == "wireguard" {
-				if pub, err := xray.DeriveWGPublicKey(u); err == nil {
-					c.Password = pub
-				}
-			}
-		}
-		if sub := strings.TrimSpace(req.SubID); sub != "" {
-			c.SubID = sub
-		} else if c.SubID == "" {
-			c.SubID, _ = store.NewSubID()
-		}
-		if req.Enable != nil {
-			c.Enable = *req.Enable
-		}
-		store.EnforceQuotaGroups(s)
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"ok": true})
-}
-
-func (a *App) toggleClient(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	var state bool
-	err := a.st.Update(func(s *store.State) error {
-		_, c := store.FindClient(s, id)
-		if c == nil {
-			return errNotFound
-		}
-		c.Enable = !c.Enable
-		state = c.Enable
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"enable": state})
-}
-
-func (a *App) deleteClient(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	err := a.st.Update(func(s *store.State) error {
-		i, c := store.FindClient(s, id)
-		if c == nil {
-			return errNotFound
-		}
-		s.Clients = append(s.Clients[:i], s.Clients[i+1:]...)
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"ok": true})
-}
-
-func (a *App) resetClient(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	err := a.st.Update(func(s *store.State) error {
-		_, c := store.FindClient(s, id)
-		if c == nil {
-			return errNotFound
-		}
-		c.Up, c.Down, c.Enable = 0, 0, true
-		c.LastResetAt = time.Now().UnixMilli()
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"ok": true})
 }
 
 func (a *App) listOutbounds(w http.ResponseWriter, r *http.Request) {
@@ -2157,188 +1770,6 @@ func (a *App) deleteQuotaGroup(w http.ResponseWriter, r *http.Request) {
 	a.finish(w, err, map[string]bool{"ok": true})
 }
 
-func (a *App) listNodes(w http.ResponseWriter, r *http.Request) {
-	reply(w, http.StatusOK, a.st.Snapshot().Nodes)
-}
-
-func (a *App) createNode(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name    string `json:"name"`
-		Address string `json:"address"`
-		Token   string `json:"token"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	req.Name = strings.TrimSpace(req.Name)
-	req.Address = strings.TrimRight(strings.TrimSpace(req.Address), "/")
-	req.Token = strings.TrimSpace(req.Token)
-	if req.Name == "" || req.Address == "" || req.Token == "" {
-		fail(w, http.StatusBadRequest, "name, address and token are required")
-		return
-	}
-	id, err := store.NewID()
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "id generation failed")
-		return
-	}
-	err = a.st.Update(func(s *store.State) error {
-		s.Nodes = append(s.Nodes, store.Node{
-			ID: id, Name: req.Name, Address: req.Address, Token: req.Token, Status: "pending",
-		})
-		return nil
-	})
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "could not save")
-		return
-	}
-	if err == nil {
-		a.syncNodesFromState()
-	}
-	reply(w, http.StatusCreated, map[string]string{"id": id})
-}
-
-func (a *App) pingNode(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	st := a.st.Snapshot()
-	var target *store.Node
-	for i := range st.Nodes {
-		if st.Nodes[i].ID == id {
-			target = &st.Nodes[i]
-			break
-		}
-	}
-	if target == nil {
-		fail(w, http.StatusNotFound, errNotFound.Error())
-		return
-	}
-	client := &http.Client{Timeout: 5 * time.Second}
-	req, err := http.NewRequest("GET", target.Address+"/api/status", nil)
-	if err != nil {
-		fail(w, http.StatusBadRequest, "invalid node url")
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+target.Token)
-	resp, err := client.Do(req)
-	status := "offline"
-	var remote map[string]any
-	if err == nil {
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusOK {
-			status = "online"
-			_ = json.NewDecoder(resp.Body).Decode(&remote)
-		}
-	}
-	_ = a.st.Update(func(s *store.State) error {
-		for i := range s.Nodes {
-			if s.Nodes[i].ID == id {
-				s.Nodes[i].Status = status
-				break
-			}
-		}
-		return nil
-	})
-	a.syncNodesFromState()
-	reply(w, http.StatusOK, map[string]any{"status": status, "remote": remote})
-}
-
-func (a *App) deleteNode(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	err := a.st.Update(func(s *store.State) error {
-		found := false
-		kept := s.Nodes[:0]
-		for _, n := range s.Nodes {
-			if n.ID == id {
-				found = true
-				continue
-			}
-			kept = append(kept, n)
-		}
-		if !found {
-			return errNotFound
-		}
-		s.Nodes = kept
-		return nil
-	})
-	if err == nil {
-		a.syncNodesFromState()
-	}
-	a.finish(w, err, map[string]bool{"ok": true})
-}
-
-func (a *App) listTokens(w http.ResponseWriter, r *http.Request) {
-	tokens := a.st.Snapshot().APITokens
-	for i := range tokens {
-		tokens[i].Token = ""
-	}
-	reply(w, http.StatusOK, tokens)
-}
-
-func (a *App) createToken(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Name      string `json:"name"`
-		Scope     string `json:"scope"`
-		ExpiresAt int64  `json:"expires_at"`
-	}
-	if !decode(w, r, &req) {
-		return
-	}
-	req.Name = strings.TrimSpace(req.Name)
-	req.Scope = strings.TrimSpace(req.Scope)
-	if req.Name == "" {
-		fail(w, http.StatusBadRequest, "name is required")
-		return
-	}
-	if req.Scope == "" {
-		req.Scope = "*"
-	}
-	id, err := store.NewID()
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "id generation failed")
-		return
-	}
-	tok, err := store.NewToken()
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "token generation failed")
-		return
-	}
-	item := store.APIToken{
-		ID: id, Name: req.Name, Token: store.HashAPIToken(tok), Scope: req.Scope, ExpiresAt: req.ExpiresAt,
-	}
-	err = a.st.Update(func(s *store.State) error {
-		s.APITokens = append(s.APITokens, item)
-		return nil
-	})
-	if err != nil {
-		fail(w, http.StatusInternalServerError, "could not save")
-		return
-	}
-	resp := item
-	resp.Token = tok
-	reply(w, http.StatusCreated, resp)
-}
-
-func (a *App) deleteToken(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
-	err := a.st.Update(func(s *store.State) error {
-		found := false
-		kept := s.APITokens[:0]
-		for _, t := range s.APITokens {
-			if t.ID == id {
-				found = true
-				continue
-			}
-			kept = append(kept, t)
-		}
-		if !found {
-			return errNotFound
-		}
-		s.APITokens = kept
-		return nil
-	})
-	a.finish(w, err, map[string]bool{"ok": true})
-}
-
 func (a *App) restartXray(w http.ResponseWriter, r *http.Request) {
 	if err := a.restartXraySafely(); err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
@@ -2438,12 +1869,27 @@ func downloadFile(urlStr, dest string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
+	const maxDownloadSize = 64 << 20
+	n, err := io.Copy(f, io.LimitReader(resp.Body, maxDownloadSize+1))
+	if err != nil {
 		f.Close()
 		os.Remove(tmp)
 		return err
 	}
-	f.Close()
+	if n > maxDownloadSize {
+		f.Close()
+		os.Remove(tmp)
+		return fmt.Errorf("download exceeds size limit")
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
 	return os.Rename(tmp, dest)
 }
 
@@ -2925,10 +2371,12 @@ func (a *App) receiveNodeSync(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		_ = a.st.Update(func(s *store.State) error {
+		if err := a.st.Update(func(s *store.State) error {
 			delete(s.Settings, "pending_reload")
 			return nil
-		})
+		}); err != nil {
+			log.Printf("store update failed in app.go:2987: %v", err)
+		}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "applied": true, "action": ev.Action, "reloaded": needReload})
 }
@@ -3052,7 +2500,7 @@ func deleteKeyRecursive(v any, target string) bool {
 func (a *App) startPendingReloadWorker() {
 	a.syncNodesFromState()
 	go func() {
-		ticker := time.NewTicker(30 * time.Second)
+		ticker := time.NewTicker(60 * time.Second)
 		defer ticker.Stop()
 		for range ticker.C {
 			if a.st.Setting("pending_reload") != "true" {
