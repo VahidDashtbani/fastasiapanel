@@ -9,6 +9,8 @@ API_RELEASES_LIST="https://api.github.com/repos/${REPO_OWNER_SLASH}/releases?per
 
 APP_NAME="fastasiapanel"
 CLI_NAME="fastasian"
+APP_DIR="/usr/local/${APP_NAME}"
+DATA_DIR="${APP_DIR}/data"
 INSTALL_DIR="/usr/local/bin"
 CONFIG_DIR="/etc/${APP_NAME}"
 ENV_FILE="${CONFIG_DIR}/${APP_NAME}.env"
@@ -303,20 +305,81 @@ UPDATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 STATEEOF
 
 migrate_service_hardening() {
-  if ! id -u "${APP_NAME}" >/dev/null 2>&1; then
-    useradd --system --no-create-home --shell /usr/sbin/nologin "${APP_NAME}"
+  if [[ ! -f "${SERVICE_FILE}" ]]; then
+    log_err "Systemd service file not found: ${SERVICE_FILE}"
+    exit 1
   fi
-  chown -R "${APP_NAME}:${APP_NAME}" "${INSTALL_DIR}" "${CONFIG_DIR}"
-  if [[ -f "${SERVICE_FILE}" ]]; then
-    if ! grep -q "^User=" "${SERVICE_FILE}"; then
-      sed -i "/^\[Service\]/a User=${APP_NAME}\nGroup=${APP_NAME}\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=true\nReadWritePaths=${INSTALL_DIR} ${CONFIG_DIR}\nCapabilityBoundingSet=CAP_NET_BIND_SERVICE\nAmbientCapabilities=CAP_NET_BIND_SERVICE" "${SERVICE_FILE}"
+  if ! id -u "${APP_NAME}" >/dev/null 2>&1; then
+    if ! useradd --system --no-create-home --shell /usr/sbin/nologin "${APP_NAME}"; then
+      log_err "Failed to create service user ${APP_NAME}"
+      exit 1
     fi
+  fi
+  if ! mkdir -p "${DATA_DIR}" "${CONFIG_DIR}"; then
+    log_err "Failed to create data/config directories"
+    exit 1
+  fi
+  if ! chown -R "${APP_NAME}:${APP_NAME}" "${CONFIG_DIR}" "${DATA_DIR}"; then
+    log_err "Failed to set ownership on data/config directories"
+    exit 1
+  fi
+  if [[ -d "${APP_DIR}" ]] && ! chown root:root "${APP_DIR}"; then
+    log_err "Failed to set root ownership on ${APP_DIR}"
+    exit 1
+  fi
+  if [[ -f "${INSTALL_DIR}/${APP_NAME}" ]]; then
+    chown root:root "${INSTALL_DIR}/${APP_NAME}" || { log_err "Failed to chown ${INSTALL_DIR}/${APP_NAME}"; exit 1; }
+    chmod 0755 "${INSTALL_DIR}/${APP_NAME}" || { log_err "Failed to chmod ${INSTALL_DIR}/${APP_NAME}"; exit 1; }
+  fi
+  if [[ -f "${APP_DIR}/bin/xray" ]]; then
+    chown root:root "${APP_DIR}/bin" "${APP_DIR}/bin/xray" || { log_err "Failed to chown xray binary"; exit 1; }
+    chmod 0755 "${APP_DIR}/bin/xray" || { log_err "Failed to chmod xray binary"; exit 1; }
+  fi
+  local dropin_dir="/etc/systemd/system/${SERVICE_NAME}.d"
+  mkdir -p "${dropin_dir}" || { log_err "Failed to create drop-in directory"; exit 1; }
+  cat <<DROPIN > "${dropin_dir}/hardening.conf"
+[Service]
+User=${APP_NAME}
+Group=${APP_NAME}
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=${CONFIG_DIR} ${DATA_DIR}
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+DROPIN
+  chmod 0644 "${dropin_dir}/hardening.conf" || { log_err "Failed to chmod hardening.conf"; exit 1; }
+}
+
+verify_service_hardening() {
+  local eff_user eff_group eff_nnp eff_pt eff_ps eff_ph eff_rw
+  eff_user="$(systemctl show -p User --value "${SERVICE_NAME}")"
+  eff_group="$(systemctl show -p Group --value "${SERVICE_NAME}")"
+  eff_nnp="$(systemctl show -p NoNewPrivileges --value "${SERVICE_NAME}")"
+  eff_pt="$(systemctl show -p PrivateTmp --value "${SERVICE_NAME}")"
+  eff_ps="$(systemctl show -p ProtectSystem --value "${SERVICE_NAME}")"
+  eff_ph="$(systemctl show -p ProtectHome --value "${SERVICE_NAME}")"
+  eff_rw="$(systemctl show -p ReadWritePaths --value "${SERVICE_NAME}")"
+  if [[ "${eff_user}" != "${APP_NAME}" || "${eff_group}" != "${APP_NAME}" || "${eff_nnp}" != "yes" || "${eff_pt}" != "yes" || "${eff_ps}" != "strict" || "${eff_ph}" != "yes" ]]; then
+    log_err "Hardening verification failed (User=${eff_user}, Group=${eff_group}, NoNewPrivileges=${eff_nnp}, PrivateTmp=${eff_pt}, ProtectSystem=${eff_ps}, ProtectHome=${eff_ph})"
+    exit 1
+  fi
+  if [[ "${eff_rw}" != *"${CONFIG_DIR}"* || "${eff_rw}" != *"${DATA_DIR}"* ]]; then
+    log_err "ReadWritePaths verification failed: ${eff_rw}"
+    exit 1
   fi
 }
 
 migrate_service_hardening
-systemctl daemon-reload >/dev/null 2>&1 || true
-systemctl enable "${SERVICE_NAME}" >/dev/null 2>&1 || true
+if ! systemctl daemon-reload; then
+  log_err "systemctl daemon-reload failed"
+  exit 1
+fi
+if ! systemctl enable "${SERVICE_NAME}" >/dev/null 2>&1; then
+  log_err "Failed to enable ${SERVICE_NAME}"
+  exit 1
+fi
 systemctl start "${SERVICE_NAME}"
 
 if ! systemctl is-active --quiet "${SERVICE_NAME}"; then
@@ -327,5 +390,7 @@ if ! systemctl is-active --quiet "${SERVICE_NAME}"; then
   fi
   exit 1
 fi
+
+verify_service_hardening
 
 log_ok "FastAsiaPanel updated successfully (${INSTALLED_REL_TAG:-source-main}, commit ${REMOTE_SHA:0:7})."

@@ -191,6 +191,16 @@ install_xray_core() {
         log_err "Xray checksum mismatch (expected ${expected_sha}, got ${actual_sha})."
         exit 1
     fi
+    if [[ -n "${XRAY_MINISIGN_PUBKEY:-}" ]]; then
+        if command -v minisign >/dev/null 2>&1; then
+            curl -fsSL "${dl_url}.minisig" -o "${tmp_xray}/${zip_name}.minisig" || { rm -rf "${tmp_xray}"; log_err "Failed to download Xray signature."; exit 1; }
+            minisign -Vm "${tmp_xray}/${zip_name}" -x "${tmp_xray}/${zip_name}.minisig" -P "${XRAY_MINISIGN_PUBKEY}" || { rm -rf "${tmp_xray}"; log_err "Xray signature verification failed."; exit 1; }
+        else
+            rm -rf "${tmp_xray}"
+            log_err "XRAY_MINISIGN_PUBKEY is set but minisign is not installed."
+            exit 1
+        fi
+    fi
     unzip -q "${tmp_xray}/${zip_name}" -d "${tmp_xray}"
 
     if [[ ! -f "${tmp_xray}/xray" ]]; then
@@ -540,7 +550,12 @@ setup_systemd_service() {
         useradd --system --no-create-home --shell /usr/sbin/nologin "${svc_user}"
     fi
     mkdir -p "${APP_DIR}" "${CONFIG_DIR}"
-    chown -R "${svc_user}:${svc_user}" "${APP_DIR}" "${CONFIG_DIR}"
+    mkdir -p "${APP_DIR}/data" "${CONFIG_DIR}" || { log_err "Failed to create data/config directories"; exit 1; }
+    chown -R "${svc_user}:${svc_user}" "${CONFIG_DIR}" "${APP_DIR}/data" || { log_err "Failed to chown data/config directories"; exit 1; }
+    chown root:root "${APP_DIR}" || { log_err "Failed to chown ${APP_DIR}"; exit 1; }
+    if [[ -d "${APP_DIR}/bin" ]]; then chown root:root "${APP_DIR}/bin" || { log_err "Failed to chown ${APP_DIR}/bin"; exit 1; }; fi
+    if [[ -f "${BIN_PATH}" ]]; then chown root:root "${BIN_PATH}" && chmod 0755 "${BIN_PATH}" || { log_err "Failed to secure ${BIN_PATH}"; exit 1; }; fi
+    if [[ -f "${XRAY_BIN}" ]]; then chown root:root "${XRAY_BIN}" && chmod 0755 "${XRAY_BIN}" || { log_err "Failed to secure ${XRAY_BIN}"; exit 1; }; fi
 
     cat > "${SERVICE_FILE}" <<EOF
 [Unit]
@@ -561,7 +576,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=${APP_DIR} ${CONFIG_DIR}
+ReadWritePaths=${CONFIG_DIR} ${APP_DIR}/data
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 
