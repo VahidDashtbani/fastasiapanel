@@ -97,7 +97,9 @@ func (a *App) createInbound(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, "could not save")
 		return
 	}
-	a.xr.Schedule()
+	if a.xr != nil {
+		a.xr.Schedule()
+	}
 	reply(w, http.StatusCreated, map[string]string{"id": id})
 }
 
@@ -208,7 +210,9 @@ func (a *App) finish(w http.ResponseWriter, err error, ok any) {
 	case err != nil:
 		fail(w, http.StatusBadRequest, err.Error())
 	default:
-		a.xr.Schedule()
+		if a.xr != nil {
+			a.xr.Schedule()
+		}
 		reply(w, http.StatusOK, ok)
 	}
 }

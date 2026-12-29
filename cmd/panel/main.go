@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -45,11 +46,26 @@ func main() {
 	au := auth.New(st, cfg.SecureCookies, cfg.BasePath)
 
 	if len(args) > 0 && args[0] == "reset-admin" {
-		if len(args) != 3 {
-			fmt.Fprintln(os.Stderr, "usage: reset-admin <username> <password>")
+		var newUser, newPass string
+		switch len(args) {
+		case 2:
+			newUser = args[1]
+		case 3:
+			newUser = args[1]
+			newPass = args[2]
+		default:
+			fmt.Fprintln(os.Stderr, "usage: reset-admin <username> [password|-]")
 			os.Exit(2)
 		}
-		if err := au.SetAdmin(args[1], args[2]); err != nil {
+		if len(args) == 2 || newPass == "-" {
+			line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+			if err != nil && len(line) == 0 {
+				fmt.Fprintln(os.Stderr, "failed to read password from stdin:", err)
+				os.Exit(1)
+			}
+			newPass = strings.TrimRight(line, "\r\n")
+		}
+		if err := au.SetAdmin(newUser, newPass); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

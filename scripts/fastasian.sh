@@ -329,7 +329,7 @@ reset_credentials() {
   svc_user="$(systemctl show -p User --value "${SERVICE_NAME:-fastasiapanel.service}" 2>/dev/null || true)"
   svc_user="${svc_user:-fastasiapanel}"
 
-  runuser -u "${svc_user}" -- bash -c 'set -a; [ -f "$1" ] && . "$1"; set +a; cd "$2"; exec "$3" reset-admin "$4" "$5"' _ "${ENV_FILE}" "${APP_DIR}" "${BIN_PATH}" "${new_user}" "${new_pass}"     || { LOGE "reset-admin failed"; return 1; }
+  printf '%s\n' "${new_pass}" | runuser -u "${svc_user}" -- bash -c 'set -a; [ -f "$1" ] && . "$1"; set +a; cd "$2"; exec "$3" reset-admin "$4" -' _ "${ENV_FILE}" "${APP_DIR}" "${BIN_PATH}" "${new_user}"     || { LOGE "reset-admin failed"; return 1; }
 
   if [[ -f "${ENV_FILE}" ]]; then
     sed -i '/^FAP_ADMIN_USER=/d;/^FAP_ADMIN_PASSWORD=/d' "${ENV_FILE}"

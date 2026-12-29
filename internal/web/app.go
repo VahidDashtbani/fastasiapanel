@@ -281,6 +281,7 @@ func redactInboundViews(views []inboundView) []inboundView {
 		views[i].Options.MTProtoSecret = ""
 		for j := range views[i].Clients {
 			views[i].Clients[j].UUID = ""
+			views[i].Clients[j].SubID = ""
 			views[i].Clients[j].Link = ""
 			views[i].Clients[j].SubURL = ""
 		}
@@ -1954,9 +1955,29 @@ func (a *App) scrubbedSnapshot() any {
 	for i := range st.Nodes {
 		st.Nodes[i].Token = ""
 	}
+	sensitiveKeys := []string{
+		"privateKey", "private_key", "wg_private_key",
+		"ss_password", "hysteria_auth", "mtproto_secret",
+		"password", "secret", "auth",
+	}
 	for i := range st.Inbounds {
-		st.Inbounds[i].StreamSettings = scrubJSONKey(st.Inbounds[i].StreamSettings, "privateKey")
-		st.Inbounds[i].Raw = scrubJSONKey(st.Inbounds[i].Raw, "privateKey")
+		for _, key := range sensitiveKeys {
+			st.Inbounds[i].StreamSettings = scrubJSONKey(st.Inbounds[i].StreamSettings, key)
+			st.Inbounds[i].Raw = scrubJSONKey(st.Inbounds[i].Raw, key)
+		}
+	}
+	for i := range st.Outbounds {
+		st.Outbounds[i].Password = ""
+		for _, key := range sensitiveKeys {
+			st.Outbounds[i].Settings = scrubJSONKey(st.Outbounds[i].Settings, key)
+		}
+	}
+	for i := range st.Clients {
+		st.Clients[i].UUID = ""
+		st.Clients[i].SubID = ""
+		st.Clients[i].Password = ""
+		st.Clients[i].HWID = ""
+		st.Clients[i].TgID = ""
 	}
 	return st
 }
@@ -2052,6 +2073,60 @@ func (a *App) restore(w http.ResponseWriter, r *http.Request) {
 		}
 		if len(incoming.APITokens) == 0 && len(cur.APITokens) > 0 {
 			incoming.APITokens = cur.APITokens
+		}
+		// Preserve existing per-record secrets for matching IDs when restoring a redacted backup
+		curClients := make(map[string]store.Client, len(cur.Clients))
+		for _, c := range cur.Clients {
+			curClients[c.ID] = c
+		}
+		for i := range incoming.Clients {
+			if old, ok := curClients[incoming.Clients[i].ID]; ok {
+				if incoming.Clients[i].UUID == "" {
+					incoming.Clients[i].UUID = old.UUID
+				}
+				if incoming.Clients[i].SubID == "" {
+					incoming.Clients[i].SubID = old.SubID
+				}
+				if incoming.Clients[i].Password == "" {
+					incoming.Clients[i].Password = old.Password
+				}
+				if incoming.Clients[i].HWID == "" {
+					incoming.Clients[i].HWID = old.HWID
+				}
+				if incoming.Clients[i].TgID == "" {
+					incoming.Clients[i].TgID = old.TgID
+				}
+			}
+		}
+		curNodes := make(map[string]store.Node, len(cur.Nodes))
+		for _, n := range cur.Nodes {
+			curNodes[n.ID] = n
+		}
+		for i := range incoming.Nodes {
+			if old, ok := curNodes[incoming.Nodes[i].ID]; ok && incoming.Nodes[i].Token == "" {
+				incoming.Nodes[i].Token = old.Token
+			}
+		}
+		curOutbounds := make(map[string]store.Outbound, len(cur.Outbounds))
+		for _, o := range cur.Outbounds {
+			curOutbounds[o.ID] = o
+		}
+		for i := range incoming.Outbounds {
+			if old, ok := curOutbounds[incoming.Outbounds[i].ID]; ok {
+				if incoming.Outbounds[i].Password == "" {
+					incoming.Outbounds[i].Password = old.Password
+				}
+				incoming.Outbounds[i].Settings = mergeMissingJSONSecrets(incoming.Outbounds[i].Settings, old.Settings)
+			}
+		}
+		curInbounds := make(map[string]store.Inbound, len(cur.Inbounds))
+		for _, ib := range cur.Inbounds {
+			curInbounds[ib.ID] = ib
+		}
+		for i := range incoming.Inbounds {
+			if old, ok := curInbounds[incoming.Inbounds[i].ID]; ok {
+				incoming.Inbounds[i].Raw = mergeMissingJSONSecrets(incoming.Inbounds[i].Raw, old.Raw)
+			}
 		}
 		*cur = incoming
 		return nil
@@ -2642,4 +2717,35 @@ func (a *App) restartXraySafely() error {
 	xrayRestartMu.Lock()
 	defer xrayRestartMu.Unlock()
 	return a.xr.Restart()
+}
+
+func mergeMissingJSONSecrets(dstRaw, srcRaw json.RawMessage) json.RawMessage {
+	if len(dstRaw) == 0 || len(srcRaw) == 0 {
+		return dstRaw
+	}
+	var dst, src map[string]any
+	if json.Unmarshal(dstRaw, &dst) != nil || json.Unmarshal(srcRaw, &src) != nil {
+		return dstRaw
+	}
+	mergeSecretMap(dst, src)
+	out, err := json.Marshal(dst)
+	if err != nil {
+		return dstRaw
+	}
+	return out
+}
+
+func mergeSecretMap(dst, src map[string]any) {
+	for k, sv := range src {
+		dv, exists := dst[k]
+		if !exists || dv == nil || dv == "" {
+			dst[k] = sv
+			continue
+		}
+		if dm, ok := dv.(map[string]any); ok {
+			if sm, ok2 := sv.(map[string]any); ok2 {
+				mergeSecretMap(dm, sm)
+			}
+		}
+	}
 }

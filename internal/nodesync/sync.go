@@ -2,15 +2,15 @@ package nodesync
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
-	"net/url"
-	"net"
-	"context"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -412,7 +412,7 @@ func (m *Manager) processOutbox() {
 	}
 }
 
-func validateNodeURL(raw string) (*url.URL, error) {
+func ValidateNodeURL(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return nil, errors.New("node address must be a valid https:// URL")
@@ -437,7 +437,7 @@ func (m *Manager) pushToNode(node Node, body []byte) error {
 	if base == "" {
 		return errors.New("empty node address")
 	}
-	if _, err := validateNodeURL(base); err != nil {
+	if _, err := ValidateNodeURL(base); err != nil {
 		return err
 	}
 	endpoint := base + "/api/nodes/sync/receive"

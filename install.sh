@@ -523,11 +523,25 @@ EOF
 
     set -a
     # shellcheck disable=SC1090
-    source "${ENV_FILE}"
+    while IFS= read -r _line || [[ -n "${_line}" ]]; do
+        _line="${_line%$'\r'}"
+        [[ -z "${_line}" || "${_line}" == \#* ]] && continue
+        [[ "${_line}" == *=* ]] || continue
+        _k="${_line%%=*}"
+        _v="${_line#*=}"
+        case "${_k}" in
+            FAP_PORT|FAP_BASE_PATH|FAP_BIND|FAP_DB_TYPE|FAP_DB|FAP_PUBLIC_HOST|FAP_TLS_CERT|FAP_TLS_KEY|FAP_SECURE_COOKIES|XRAY_LOCATION_ASSET|PANEL_PORT|WEB_BASE_PATH|SSL_CERT_PATH|SSL_KEY_PATH)
+                _v="${_v#\"}"; _v="${_v%\"}"
+                _v="${_v#\'}"; _v="${_v%\'}"
+                printf -v "${_k}" '%s' "${_v}"
+                export "${_k}"
+                ;;
+        esac
+    done < "${ENV_FILE}"
     set +a
 
     if [[ -x "${BIN_PATH}" ]]; then
-        "${BIN_PATH}" reset-admin "${ADMIN_USER}" "${ADMIN_PASS}" >/dev/null 2>&1 || true
+        printf '%s\n' "${ADMIN_PASS}" | "${BIN_PATH}" reset-admin "${ADMIN_USER}" - >/dev/null 2>&1 || true
     fi
 }
 
@@ -555,6 +569,9 @@ setup_systemd_service() {
     chown -R "${svc_user}:${svc_user}" "${APP_DIR}/data" || { log_err "Failed to chown data directory"; exit 1; }
     chown root:"${svc_user}" "${CONFIG_DIR}" && chmod 0750 "${CONFIG_DIR}" || { log_err "Failed to secure config directory"; exit 1; }
     if [[ -f "${ENV_FILE}" ]]; then chown root:"${svc_user}" "${ENV_FILE}" && chmod 0640 "${ENV_FILE}" || { log_err "Failed to secure env file"; exit 1; }; fi
+    for _rf in "${CONFIG_DIR}/${APP_NAME}.db" "${CONFIG_DIR}/${APP_NAME}.db-wal" "${CONFIG_DIR}/${APP_NAME}.db-shm" "${CONFIG_DIR}/xray.json" "${CONFIG_DIR}/update-status.json"; do
+        if [[ -e "${_rf}" ]]; then chown "${svc_user}:${svc_user}" "${_rf}" || { log_err "Failed to chown ${_rf}"; exit 1; }; fi
+    done
     chown root:root "${APP_DIR}" || { log_err "Failed to chown ${APP_DIR}"; exit 1; }
     if [[ -d "${APP_DIR}/bin" ]]; then chown root:root "${APP_DIR}/bin" || { log_err "Failed to chown ${APP_DIR}/bin"; exit 1; }; fi
     if [[ -f "${BIN_PATH}" ]]; then chown root:root "${BIN_PATH}" && chmod 0755 "${BIN_PATH}" || { log_err "Failed to secure ${BIN_PATH}"; exit 1; }; fi

@@ -2661,7 +2661,7 @@ function renderRouting() {
         '<div class="span2" style="display:flex;gap:16px;flex-wrap:wrap;padding:6px 0">' +
           '<label><input name="telegram_notify_quota" type="checkbox"' + (cfg.telegram_notify_quota !== 'false' ? ' checked' : '') + '> Alert on Quota Low (90%) / Depleted</label>' +
           '<label><input name="telegram_notify_expiry" type="checkbox"' + (cfg.telegram_notify_expiry !== 'false' ? ' checked' : '') + '> Alert on Expiry (&lt;24h / Expired)</label>' +
-          '<label><input name="telegram_daily_backup" type="checkbox"' + (cfg.telegram_daily_backup === 'true' ? ' checked' : '') + '> Daily JSON Database Backup</label>' +
+          '<label><input name="telegram_daily_backup" type="checkbox"' + (cfg.telegram_daily_backup === 'true' ? ' checked' : '') + '> Daily JSON Database Backup (redacted, secrets excluded)</label>' +
         '</div>' +
         '<div class="span2" style="display:flex;gap:8px;flex-wrap:wrap">' +
           '<button class="btn" type="submit">Save Telegram Settings</button>' +
@@ -2680,7 +2680,7 @@ function renderRouting() {
         '<button class="btn sec" data-act="backup">Download Backup</button>' +
         '<button class="btn sec" data-act="restore-btn">Restore Backup</button>' +
         '<input type="file" id="restoreFile" accept=".json" hidden>' +
-        '</div><p class="hint">Restoring a backup replaces all inbounds, clients, and routing rules while keeping your current admin login password.</p></div>';
+        '</div><p class="hint">Downloaded and Telegram backups are <b>redacted</b> and exclude secrets (private keys, passwords, tokens, UUIDs, and SubIDs). Restoring a backup replaces inbounds, clients, and routing rules while keeping your current admin login password. For a full server backup, copy the database file directly from the server.</p></div>';
 
       document.getElementById('cfgForm').addEventListener('submit', function (e) {
         e.preventDefault();

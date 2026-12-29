@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"fastasiapanel/internal/nodesync"
 	"fastasiapanel/internal/store"
 )
 
@@ -66,8 +67,8 @@ func (a *App) pingNode(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, errNotFound.Error())
 		return
 	}
-	if isBlockedNodeAddr(target.Address) {
-		fail(w, http.StatusBadRequest, "disallowed node address")
+	if _, err := nodesync.ValidateNodeURL(target.Address); err != nil {
+		fail(w, http.StatusBadRequest, "disallowed node address: "+err.Error())
 		return
 	}
 	client := &http.Client{

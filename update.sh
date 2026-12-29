@@ -330,10 +330,15 @@ migrate_service_hardening() {
       log_warn "${gf} not found in ${DATA_DIR}/geo after migration"
     fi
   done
-  if ! chown -R "${APP_NAME}:${APP_NAME}" "${CONFIG_DIR}" "${DATA_DIR}"; then
+  if ! chown -R "${APP_NAME}:${APP_NAME}" "${DATA_DIR}" || ! chown root:"${APP_NAME}" "${CONFIG_DIR}" || ! chmod 0750 "${CONFIG_DIR}"; then
     log_err "Failed to set ownership on data/config directories"
     exit 1
   fi
+  if [[ -f "${ENV_FILE}" ]]; then chown root:"${APP_NAME}" "${ENV_FILE}" && chmod 0640 "${ENV_FILE}" || { log_err "Failed to secure env file"; exit 1; }; fi
+  for _rf in "${CONFIG_DIR}/${APP_NAME}.db" "${CONFIG_DIR}/${APP_NAME}.db-wal" "${CONFIG_DIR}/${APP_NAME}.db-shm" "${CONFIG_DIR}/xray.json" "${CONFIG_DIR}/update-status.json"; do
+    if [[ -e "${_rf}" ]]; then chown "${APP_NAME}:${APP_NAME}" "${_rf}" || { log_err "Failed to chown ${_rf}"; exit 1; }; fi
+  done
+  if [[ -d "${CONFIG_DIR}/cert" ]]; then chown -R "${APP_NAME}:${APP_NAME}" "${CONFIG_DIR}/cert" || { log_err "Failed to chown cert dir"; exit 1; }; fi
   if [[ -d "${APP_DIR}" ]] && ! chown root:root "${APP_DIR}"; then
     log_err "Failed to set root ownership on ${APP_DIR}"
     exit 1
