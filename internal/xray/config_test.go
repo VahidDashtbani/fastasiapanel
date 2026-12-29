@@ -46,8 +46,8 @@ func TestRoutingOrderAndFailClosed(t *testing.T) {
 		},
 	}
 	r := buildRoutingRules(st)
-	if len(r) != 7 {
-		t.Fatalf("want 7 rules, got %d", len(r))
+	if len(r) != 8 {
+		t.Fatalf("want 8 rules, got %d", len(r))
 	}
 	if r[1].(map[string]any)["port"] != "53" || r[1].(map[string]any)["outboundTag"] != "nether" {
 		t.Fatal("DNS rule must be second and route via primary proxy outbound")
