@@ -109,7 +109,11 @@ fi
 BACKUP_DIR="/var/backups/${APP_NAME}/pre_update_$(date +%Y%m%d_%H%M%S)"
 mkdir -p "${BACKUP_DIR}"
 [[ -f "${ENV_FILE}" ]] && cp -af "${ENV_FILE}" "${BACKUP_DIR}/"
-[[ -f "${CONFIG_DIR}/${APP_NAME}.db" ]] && cp -af "${CONFIG_DIR}/${APP_NAME}.db" "${BACKUP_DIR}/"
+for _bf in \
+  "${CONFIG_DIR}/${APP_NAME}.db" "${CONFIG_DIR}/${APP_NAME}.db-wal" "${CONFIG_DIR}/${APP_NAME}.db-shm" "${CONFIG_DIR}/xray.json" \
+  "${DATA_DIR}/${APP_NAME}.db" "${DATA_DIR}/${APP_NAME}.db-wal" "${DATA_DIR}/${APP_NAME}.db-shm" "${DATA_DIR}/xray.json"; do
+  [[ -f "${_bf}" ]] && cp -af "${_bf}" "${BACKUP_DIR}/"
+done
 [[ -f "${INSTALL_DIR}/${APP_NAME}" ]] && cp -af "${INSTALL_DIR}/${APP_NAME}" "${BACKUP_DIR}/${APP_NAME}.bin.bak"
 
 # ۴. تشخیص معماری سیستم
@@ -335,6 +339,30 @@ migrate_service_hardening() {
     exit 1
   fi
   if [[ -f "${ENV_FILE}" ]]; then chown root:"${APP_NAME}" "${ENV_FILE}" && chmod 0640 "${ENV_FILE}" || { log_err "Failed to secure env file"; exit 1; }; fi
+  # Migrate mutable runtime files (xray.json, SQLite db) from root-owned CONFIG_DIR to DATA_DIR
+  if [[ -f "${CONFIG_DIR}/xray.json" && ! -f "${DATA_DIR}/xray.json" ]]; then
+    cp -a "${CONFIG_DIR}/xray.json" "${DATA_DIR}/xray.json" || { log_err "Failed to migrate xray.json to ${DATA_DIR}"; exit 1; }
+    chown "${APP_NAME}:${APP_NAME}" "${DATA_DIR}/xray.json"
+    log_ok "Migrated xray.json to ${DATA_DIR}/xray.json"
+  fi
+  for _dbf in "${APP_NAME}.db" "${APP_NAME}.db-wal" "${APP_NAME}.db-shm"; do
+    if [[ -f "${CONFIG_DIR}/${_dbf}" && ! -f "${DATA_DIR}/${_dbf}" ]]; then
+      cp -a "${CONFIG_DIR}/${_dbf}" "${DATA_DIR}/${_dbf}" || { log_err "Failed to migrate ${_dbf} to ${DATA_DIR}"; exit 1; }
+      chown "${APP_NAME}:${APP_NAME}" "${DATA_DIR}/${_dbf}"
+      log_ok "Migrated ${_dbf} to ${DATA_DIR}/${_dbf}"
+    fi
+  done
+  if [[ -f "${ENV_FILE}" ]]; then
+    if grep -q "^FAP_XRAY_CONFIG=${CONFIG_DIR}/xray.json$" "${ENV_FILE}"; then
+      sed -i "s|^FAP_XRAY_CONFIG=${CONFIG_DIR}/xray.json$|FAP_XRAY_CONFIG=${DATA_DIR}/xray.json|" "${ENV_FILE}"
+      log_ok "Updated FAP_XRAY_CONFIG in ${ENV_FILE} to ${DATA_DIR}/xray.json"
+    fi
+    if grep -q "^FAP_DB_PATH=${CONFIG_DIR}/${APP_NAME}.db$" "${ENV_FILE}"; then
+      sed -i "s|^FAP_DB_PATH=${CONFIG_DIR}/${APP_NAME}.db$|FAP_DB_PATH=${DATA_DIR}/${APP_NAME}.db|" "${ENV_FILE}"
+      log_ok "Updated FAP_DB_PATH in ${ENV_FILE} to ${DATA_DIR}/${APP_NAME}.db"
+    fi
+    chown root:"${APP_NAME}" "${ENV_FILE}" && chmod 0640 "${ENV_FILE}" || { log_err "Failed to restore ownership/mode on ${ENV_FILE}"; exit 1; }
+  fi
   for _rf in "${CONFIG_DIR}/${APP_NAME}.db" "${CONFIG_DIR}/${APP_NAME}.db-wal" "${CONFIG_DIR}/${APP_NAME}.db-shm" "${CONFIG_DIR}/xray.json" "${CONFIG_DIR}/update-status.json"; do
     if [[ -e "${_rf}" ]]; then chown "${APP_NAME}:${APP_NAME}" "${_rf}" || { log_err "Failed to chown ${_rf}"; exit 1; }; fi
   done

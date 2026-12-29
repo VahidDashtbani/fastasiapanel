@@ -374,12 +374,12 @@ collect_user_configuration() {
             log_info "PostgreSQL configured automatically (user=${pg_user}, db=${pg_db})."
         else
             DB_TYPE="sqlite"
-            DB_DSN="${CONFIG_DIR}/${APP_NAME}.db"
+            DB_DSN="${DATA_DIR}/${APP_NAME}.db"
             log_info "Using SQLite (${DB_DSN})."
         fi
     else
         DB_TYPE="sqlite"
-        DB_DSN="${CONFIG_DIR}/${APP_NAME}.db"
+        DB_DSN="${DATA_DIR}/${APP_NAME}.db"
     fi
 }
 
@@ -485,14 +485,14 @@ apply_panel_settings() {
     fi
 
     local db_type_val="sqlite"
-    local db_path_val="${CONFIG_DIR}/fastasiapanel.db"
+    local db_path_val="${DATA_DIR}/fastasiapanel.db"
     local db_dsn_val=""
     if [[ "${DB_TYPE:-sqlite}" == "postgres" && -n "${DB_DSN:-}" ]]; then
         db_type_val="postgres"
         db_dsn_val="${DB_DSN}"
     elif [[ "${DB_TYPE:-}" == "sqlite" || "${DB_TYPE:-}" == "json" ]]; then
         db_type_val="${DB_TYPE}"
-        db_path_val="${DB_DSN:-${CONFIG_DIR}/fastasiapanel.db}"
+        db_path_val="${DB_DSN:-${DATA_DIR}/fastasiapanel.db}"
     fi
 
     local public_host_val="${SERVER_IP}"
@@ -507,7 +507,7 @@ FAP_DB_TYPE=${db_type_val}
 FAP_DB_PATH=${db_path_val}
 FAP_DB_DSN=${db_dsn_val}
 FAP_XRAY_BIN=${XRAY_BIN}
-FAP_XRAY_CONFIG=${CONFIG_DIR}/xray.json
+FAP_XRAY_CONFIG=${DATA_DIR}/xray.json
 FAP_PUBLIC_HOST=${public_host_val}
 FAP_TLS_CERT=${SSL_CERT_PATH}
 FAP_TLS_KEY=${SSL_KEY_PATH}
@@ -569,7 +569,7 @@ setup_systemd_service() {
     chown -R "${svc_user}:${svc_user}" "${APP_DIR}/data" || { log_err "Failed to chown data directory"; exit 1; }
     chown root:"${svc_user}" "${CONFIG_DIR}" && chmod 0750 "${CONFIG_DIR}" || { log_err "Failed to secure config directory"; exit 1; }
     if [[ -f "${ENV_FILE}" ]]; then chown root:"${svc_user}" "${ENV_FILE}" && chmod 0640 "${ENV_FILE}" || { log_err "Failed to secure env file"; exit 1; }; fi
-    for _rf in "${CONFIG_DIR}/${APP_NAME}.db" "${CONFIG_DIR}/${APP_NAME}.db-wal" "${CONFIG_DIR}/${APP_NAME}.db-shm" "${CONFIG_DIR}/xray.json" "${CONFIG_DIR}/update-status.json"; do
+    for _rf in "${CONFIG_DIR}/${APP_NAME}.db" "${CONFIG_DIR}/${APP_NAME}.db-wal" "${CONFIG_DIR}/${APP_NAME}.db-shm" "${CONFIG_DIR}/xray.json" "${CONFIG_DIR}/update-status.json" "${DATA_DIR}/${APP_NAME}.db" "${DATA_DIR}/${APP_NAME}.db-wal" "${DATA_DIR}/${APP_NAME}.db-shm" "${DATA_DIR}/xray.json"; do
         if [[ -e "${_rf}" ]]; then chown "${svc_user}:${svc_user}" "${_rf}" || { log_err "Failed to chown ${_rf}"; exit 1; }; fi
     done
     chown root:root "${APP_DIR}" || { log_err "Failed to chown ${APP_DIR}"; exit 1; }
