@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -55,7 +57,15 @@ func main() {
 		return
 	}
 
-	if !au.HasAdmin() || os.Getenv("FAP_ADMIN_USER") != "" || os.Getenv("FAP_ADMIN_PASSWORD") != "" {
+	if !au.HasAdmin() {
+		if cfg.AdminPassword == "" {
+			buf := make([]byte, 12)
+			if _, err := rand.Read(buf); err != nil {
+				log.Fatal("admin password generation: ", err)
+			}
+			cfg.AdminPassword = hex.EncodeToString(buf)
+			log.Printf("generated initial admin password for %q: %s", cfg.AdminUser, cfg.AdminPassword)
+		}
 		if err := cfg.ValidateBootstrap(); err != nil {
 			log.Fatal(err)
 		}

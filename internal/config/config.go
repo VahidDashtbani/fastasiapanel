@@ -42,7 +42,7 @@ func Load() (Config, error) {
 		TLSCert:       env("FAP_TLS_CERT", ""),
 		TLSKey:        env("FAP_TLS_KEY", ""),
 		AdminUser:     env("FAP_ADMIN_USER", "admin"),
-		AdminPassword: env("FAP_ADMIN_PASSWORD", "admin1234"),
+		AdminPassword: env("FAP_ADMIN_PASSWORD", ""),
 	}, nil
 }
 

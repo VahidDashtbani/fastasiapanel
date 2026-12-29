@@ -1895,17 +1895,25 @@ func (a *App) updateGeoData(w http.ResponseWriter, r *http.Request) {
 	if binDir == "." {
 		binDir = "/usr/local/share/xray"
 	}
+	geoDir := os.Getenv("XRAY_LOCATION_ASSET")
+	if geoDir == "" {
+		geoDir = filepath.Join(filepath.Dir(binDir), "data", "geo")
+	}
+	if err := os.MkdirAll(geoDir, 0755); err != nil {
+		fail(w, http.StatusInternalServerError, "failed to prepare geo directory: "+err.Error())
+		return
+	}
 	geoipURL := "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"
 	geositeURL := "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat"
-	if err := downloadFile(geoipURL, filepath.Join(binDir, "geoip.dat")); err != nil {
+	if err := downloadFile(geoipURL, filepath.Join(geoDir, "geoip.dat")); err != nil {
 		fail(w, http.StatusInternalServerError, "geoip download failed: "+err.Error())
 		return
 	}
-	if err := downloadFile(geositeURL, filepath.Join(binDir, "geosite.dat")); err != nil {
+	if err := downloadFile(geositeURL, filepath.Join(geoDir, "geosite.dat")); err != nil {
 		fail(w, http.StatusInternalServerError, "geosite download failed: "+err.Error())
 		return
 	}
-	reply(w, http.StatusOK, map[string]string{"dir": binDir})
+	reply(w, http.StatusOK, map[string]string{"dir": geoDir})
 }
 
 func (a *App) backup(w http.ResponseWriter, r *http.Request) {

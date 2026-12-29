@@ -315,10 +315,20 @@ migrate_service_hardening() {
       exit 1
     fi
   fi
-  if ! mkdir -p "${DATA_DIR}" "${CONFIG_DIR}"; then
+  if ! mkdir -p "${DATA_DIR}/geo" "${CONFIG_DIR}"; then
     log_err "Failed to create data/config directories"
     exit 1
   fi
+  for gf in geoip.dat geosite.dat; do
+    for src in "${APP_DIR}/bin/${gf}" "/usr/local/share/xray/${gf}"; do
+      if [[ -f "${src}" && ! -f "${DATA_DIR}/geo/${gf}" ]]; then
+        cp -f "${src}" "${DATA_DIR}/geo/${gf}" || { log_err "Failed to migrate ${gf} from ${src}"; exit 1; }
+      fi
+    done
+    if [[ ! -s "${DATA_DIR}/geo/${gf}" ]]; then
+      log_warn "${gf} not found in ${DATA_DIR}/geo after migration"
+    fi
+  done
   if ! chown -R "${APP_NAME}:${APP_NAME}" "${CONFIG_DIR}" "${DATA_DIR}"; then
     log_err "Failed to set ownership on data/config directories"
     exit 1
@@ -345,6 +355,8 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
+Environment=XRAY_LOCATION_ASSET=${DATA_DIR}/geo
+ReadWritePaths=
 ReadWritePaths=${CONFIG_DIR} ${DATA_DIR}
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE

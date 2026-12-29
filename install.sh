@@ -211,8 +211,9 @@ install_xray_core() {
 
     systemctl stop "${APP_NAME}" 2>/dev/null || true
     install -m 0755 "${tmp_xray}/xray" "${XRAY_BIN}"
-    [[ -f "${tmp_xray}/geoip.dat" ]] && install -m 0644 "${tmp_xray}/geoip.dat" "${APP_DIR}/bin/geoip.dat"
-    [[ -f "${tmp_xray}/geosite.dat" ]] && install -m 0644 "${tmp_xray}/geosite.dat" "${APP_DIR}/bin/geosite.dat"
+    mkdir -p "${APP_DIR}/data/geo"
+    [[ -f "${tmp_xray}/geoip.dat" ]] && install -m 0644 "${tmp_xray}/geoip.dat" "${APP_DIR}/data/geo/geoip.dat"
+    [[ -f "${tmp_xray}/geosite.dat" ]] && install -m 0644 "${tmp_xray}/geosite.dat" "${APP_DIR}/data/geo/geosite.dat"
     rm -rf "${tmp_xray}"
 
     log_info "Xray core installed: $("${XRAY_BIN}" version | head -n 1)"
@@ -568,6 +569,7 @@ User=${svc_user}
 Group=${svc_user}
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=-${ENV_FILE}
+Environment=XRAY_LOCATION_ASSET=${APP_DIR}/data/geo
 ExecStart=${BIN_PATH}
 Restart=on-failure
 RestartSec=3s
@@ -588,6 +590,10 @@ EOF
     systemctl daemon-reload
     systemctl enable "${APP_NAME}" >/dev/null 2>&1
     systemctl restart "${APP_NAME}"
+    sleep 2
+    if [[ -f "${ENV_FILE}" ]]; then
+        sed -i '/^FAP_ADMIN_USER=/d;/^FAP_ADMIN_PASSWORD=/d' "${ENV_FILE}"
+    fi
 }
 
 print_install_summary() {

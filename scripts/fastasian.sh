@@ -17,8 +17,8 @@ NC='\033[0m'
 CONF_DIR="/etc/fastasiapanel"
 ENV_FILE="${CONF_DIR}/fastasiapanel.env"
 [[ -f "${ENV_FILE}" ]] || ENV_FILE="${CONF_DIR}/panel.env"
-DATA_DIR="/var/lib/fastasiapanel"
-APP_DIR="/opt/fastasiapanel"
+DATA_DIR="/usr/local/fastasiapanel/data"
+APP_DIR="/usr/local/fastasiapanel"
 BIN_PATH="/usr/local/bin/fastasiapanel"
 CLI_PATH="/usr/local/bin/fastasian"
 SERVICE_NAME="fastasiapanel"
@@ -309,21 +309,24 @@ show_settings() {
 
 reset_credentials() {
   load_env
-  local new_user="" new_pass=""
+  local new_user="" new_pass="" svc_user=""
   read -rp "New Admin Username [empty = random]: " new_user </dev/tty
   read -rp "New Admin Password [empty = random]: " new_pass </dev/tty
   [[ -z "${new_user}" ]] && new_user="admin_$(gen_rand_str 5)"
   [[ -z "${new_pass}" ]] && new_pass="$(gen_rand_str 14)"
 
-  save_env_key "FAP_ADMIN_USER" "${new_user}"
-  save_env_key "FAP_ADMIN_PASSWORD" "${new_pass}"
-  /usr/local/bin/fastasiapanel set-admin "${new_user}" "${new_pass}" >/dev/null 2>&1 || true
-  load_env
+  svc_user="$(systemctl show -p User --value "${SERVICE_NAME:-fastasiapanel.service}" 2>/dev/null || true)"
+  svc_user="${svc_user:-fastasiapanel}"
 
-  (cd "${DATA_DIR}" && "${BIN_PATH}" reset-admin "${new_user}" "${new_pass}") >/dev/null 2>&1 || true
+  runuser -u "${svc_user}" -- bash -c 'set -a; [ -f "$1" ] && . "$1"; set +a; cd "$2"; exec "$3" reset-admin "$4" "$5"' _ "${ENV_FILE}" "${APP_DIR}" "${BIN_PATH}" "${new_user}" "${new_pass}"     || { LOGE "reset-admin failed"; return 1; }
+
+  if [[ -f "${ENV_FILE}" ]]; then
+    sed -i '/^FAP_ADMIN_USER=/d;/^FAP_ADMIN_PASSWORD=/d' "${ENV_FILE}"
+  fi
   restart_panel
   LOGI "Admin credentials updated."
-  show_settings
+  echo -e "  Username : ${GREEN}${new_user}${NC}"
+  echo -e "  Password : ${GREEN}${new_pass}${NC}"
 }
 
 reset_web_base_path() {
@@ -437,11 +440,22 @@ update_cli_script() {
 }
 
 update_geodata() {
+  local geo_dir="${XRAY_LOCATION_ASSET:-}" tmp f ok=1
+  if [[ -z "${geo_dir}" && -f "/etc/fastasiapanel/fastasiapanel.env" ]]; then
+    geo_dir="$(grep -E '^XRAY_LOCATION_ASSET=' /etc/fastasiapanel/fastasiapanel.env | tail -n1 | cut -d= -f2-)"
+  fi
+  geo_dir="${geo_dir:-/usr/local/fastasiapanel/data/geo}"
   LOGI "Updating GeoIP and GeoSite files..."
-  mkdir -p /usr/local/share/xray
-  local ok=1
-  curl -fsSL "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat" -o /usr/local/share/xray/geoip.dat || ok=0
-  curl -fsSL "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat" -o /usr/local/share/xray/geosite.dat || ok=0
+  mkdir -p "${geo_dir}" || { LOGE "Cannot create ${geo_dir}"; return 1; }
+  tmp="$(mktemp -d)" || { LOGE "Cannot create temp dir"; return 1; }
+  for f in geoip geosite; do
+    if curl -fsSL --max-time 120 "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/${f}.dat" -o "${tmp}/${f}.dat" && [[ -s "${tmp}/${f}.dat" ]]; then
+      install -m 0644 -o fastasiapanel -g fastasiapanel "${tmp}/${f}.dat" "${geo_dir}/${f}.dat" || ok=0
+    else
+      ok=0
+    fi
+  done
+  rm -rf "${tmp}"
   if [[ "${ok}" -eq 1 ]]; then
     LOGI "GeoIP and GeoSite updated successfully."
     restart_panel
