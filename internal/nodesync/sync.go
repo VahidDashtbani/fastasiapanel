@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/url"
+	"net"
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -19,8 +22,18 @@ import (
 type Node struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
-	Address  string `json:"address"` // e.g. https://node2.example.com:2053
+	Address  string `json:"address"`
 	APIKey   string `json:"api_key"`
+	Enabled  bool   `json:"enabled"`
+	Online   bool   `json:"online"`
+	LastSync int64  `json:"last_sync"`
+	LastErr  string `json:"last_err,omitempty"`
+}
+
+type NodePublic struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Address  string `json:"address"`
 	Enabled  bool   `json:"enabled"`
 	Online   bool   `json:"online"`
 	LastSync int64  `json:"last_sync"`
@@ -73,6 +86,9 @@ func newManagerWithoutWorker(queuePath ...string) *Manager {
 		wake:      make(chan struct{}, 1),
 		client: &http.Client{
 			Timeout: 10 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 		stop:      make(chan struct{}),
 		syncDirFn: func(d *os.File) error { return d.Sync() },
@@ -396,10 +412,33 @@ func (m *Manager) processOutbox() {
 	}
 }
 
+func validateNodeURL(raw string) (*url.URL, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
+		return nil, errors.New("node address must be a valid https:// URL")
+	}
+	if u.User != nil {
+		return nil, errors.New("node address must not contain credentials")
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(context.Background(), u.Hostname())
+	if err != nil || len(ips) == 0 {
+		return nil, fmt.Errorf("failed to resolve node host %q", u.Hostname())
+	}
+	for _, ip := range ips {
+		if ip.IP.IsLoopback() || ip.IP.IsPrivate() || ip.IP.IsLinkLocalUnicast() || ip.IP.IsLinkLocalMulticast() || ip.IP.IsUnspecified() {
+			return nil, fmt.Errorf("node host %q resolves to disallowed IP %s", u.Hostname(), ip.IP.String())
+		}
+	}
+	return u, nil
+}
+
 func (m *Manager) pushToNode(node Node, body []byte) error {
 	base := strings.TrimRight(strings.TrimSpace(node.Address), "/")
 	if base == "" {
 		return errors.New("empty node address")
+	}
+	if _, err := validateNodeURL(base); err != nil {
+		return err
 	}
 	endpoint := base + "/api/nodes/sync/receive"
 

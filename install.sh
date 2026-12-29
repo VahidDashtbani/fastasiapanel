@@ -345,7 +345,7 @@ collect_user_configuration() {
             if ! command -v psql >/dev/null 2>&1 || ! systemctl is-active --quiet postgresql 2>/dev/null; then
                 if command -v apt-get >/dev/null 2>&1; then
                     log_info "Installing and starting PostgreSQL..."
-                    apt-get update -y >/dev/null 2>&1 || apt-get update -y --allow-insecure-repositories >/dev/null 2>&1 || true
+                    apt-get update -y >/dev/null 2>&1 || true
                     DEBIAN_FRONTEND=noninteractive apt-get install -y postgresql postgresql-contrib >/dev/null 2>&1 || true
                 fi
                 systemctl enable --now postgresql >/dev/null 2>&1 || service postgresql start >/dev/null 2>&1 || true
@@ -552,7 +552,9 @@ setup_systemd_service() {
     fi
     mkdir -p "${APP_DIR}" "${CONFIG_DIR}"
     mkdir -p "${APP_DIR}/data" "${CONFIG_DIR}" || { log_err "Failed to create data/config directories"; exit 1; }
-    chown -R "${svc_user}:${svc_user}" "${CONFIG_DIR}" "${APP_DIR}/data" || { log_err "Failed to chown data/config directories"; exit 1; }
+    chown -R "${svc_user}:${svc_user}" "${APP_DIR}/data" || { log_err "Failed to chown data directory"; exit 1; }
+    chown root:"${svc_user}" "${CONFIG_DIR}" && chmod 0750 "${CONFIG_DIR}" || { log_err "Failed to secure config directory"; exit 1; }
+    if [[ -f "${ENV_FILE}" ]]; then chown root:"${svc_user}" "${ENV_FILE}" && chmod 0640 "${ENV_FILE}" || { log_err "Failed to secure env file"; exit 1; }; fi
     chown root:root "${APP_DIR}" || { log_err "Failed to chown ${APP_DIR}"; exit 1; }
     if [[ -d "${APP_DIR}/bin" ]]; then chown root:root "${APP_DIR}/bin" || { log_err "Failed to chown ${APP_DIR}/bin"; exit 1; }; fi
     if [[ -f "${BIN_PATH}" ]]; then chown root:root "${BIN_PATH}" && chmod 0755 "${BIN_PATH}" || { log_err "Failed to secure ${BIN_PATH}"; exit 1; }; fi

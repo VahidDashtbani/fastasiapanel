@@ -30,18 +30,25 @@ type tgUpdate struct {
 	CallbackQuery *tgCallbackQuery `json:"callback_query"`
 }
 
+type tgUser struct {
+	ID int64 `json:"id"`
+}
+
 type tgMessage struct {
-	MessageID int64  `json:"message_id"`
-	Chat      tgChat `json:"chat"`
-	Text      string `json:"text"`
+	MessageID int64   `json:"message_id"`
+	From      *tgUser `json:"from"`
+	Chat      tgChat  `json:"chat"`
+	Text      string  `json:"text"`
 }
 
 type tgChat struct {
-	ID int64 `json:"id"`
+	ID   int64  `json:"id"`
+	Type string `json:"type"`
 }
 
 type tgCallbackQuery struct {
 	ID      string     `json:"id"`
+	From    *tgUser    `json:"from"`
 	Message *tgMessage `json:"message"`
 	Data    string     `json:"data"`
 }
@@ -109,15 +116,13 @@ func (w *tgBotWorker) loop() {
 
 			if upd.Message != nil {
 				chatID := upd.Message.Chat.ID
-				// STRICT WHITELIST: Ignore any chat_id not explicitly configured
-				if !allowed[chatID] {
+				if upd.Message.Chat.Type != "private" || upd.Message.From == nil || !allowed[chatID] || !allowed[upd.Message.From.ID] {
 					continue
 				}
 				w.handleMessage(token, chatID, strings.TrimSpace(upd.Message.Text))
 			} else if upd.CallbackQuery != nil && upd.CallbackQuery.Message != nil {
 				chatID := upd.CallbackQuery.Message.Chat.ID
-				// STRICT WHITELIST: Ignore any callback from unauthorized chat_id
-				if !allowed[chatID] {
+				if upd.CallbackQuery.Message.Chat.Type != "private" || upd.CallbackQuery.From == nil || !allowed[chatID] || !allowed[upd.CallbackQuery.From.ID] {
 					continue
 				}
 				w.answerCallback(token, upd.CallbackQuery.ID, "")
@@ -191,7 +196,7 @@ func (w *tgBotWorker) answerCallback(token, cbID, text string) {
 }
 
 func (w *tgBotWorker) sendBackupDoc(token string, chatID int64) error {
-	snap := w.app.st.Snapshot()
+	snap := w.app.scrubbedSnapshot()
 	raw, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
 		return err

@@ -192,7 +192,8 @@ verify_sha256_if_present() {
     fi
     log_ok "SHA256 verified: ${actual}"
   else
-    log_info "No .sha256 asset found (HTTP ${http_code}); proceeding with archive extraction."
+    log_err "No .sha256 asset found (HTTP ${http_code}); refusing unverified archive."
+    return 1
   fi
   return 0
 }

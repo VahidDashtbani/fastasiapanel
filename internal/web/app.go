@@ -263,11 +263,37 @@ func extractBearer(r *http.Request) string {
 	return ""
 }
 
+type ctxKey string
+
+const apiTokenCtxKey ctxKey = "is_api_token"
+
+func isAPITokenRequest(r *http.Request) bool {
+	v, _ := r.Context().Value(apiTokenCtxKey).(bool)
+	return v
+}
+
+func redactInboundViews(views []inboundView) []inboundView {
+	for i := range views {
+		views[i].Options.Reality.PrivateKey = ""
+		views[i].Options.WGPrivateKey = ""
+		views[i].Options.SSPassword = ""
+		views[i].Options.HysteriaAuth = ""
+		views[i].Options.MTProtoSecret = ""
+		for j := range views[i].Clients {
+			views[i].Clients[j].UUID = ""
+			views[i].Clients[j].Link = ""
+			views[i].Clients[j].SubURL = ""
+		}
+	}
+	return views
+}
+
 func (a *App) protect(scope string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if tok := extractBearer(r); tok != "" {
 			if a.st.ValidateAPIToken(tok, scope, time.Now().UnixMilli()) {
-				next(w, r)
+				ctx := context.WithValue(r.Context(), apiTokenCtxKey, true)
+				next(w, r.WithContext(ctx))
 				return
 			}
 			fail(w, http.StatusUnauthorized, "invalid or insufficient token scope")
@@ -1916,7 +1942,7 @@ func (a *App) updateGeoData(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]string{"dir": geoDir})
 }
 
-func (a *App) backup(w http.ResponseWriter, r *http.Request) {
+func (a *App) scrubbedSnapshot() any {
 	st := a.st.Snapshot()
 	for k := range st.Settings {
 		lk := strings.ToLower(k)
@@ -1932,6 +1958,11 @@ func (a *App) backup(w http.ResponseWriter, r *http.Request) {
 		st.Inbounds[i].StreamSettings = scrubJSONKey(st.Inbounds[i].StreamSettings, "privateKey")
 		st.Inbounds[i].Raw = scrubJSONKey(st.Inbounds[i].Raw, "privateKey")
 	}
+	return st
+}
+
+func (a *App) backup(w http.ResponseWriter, r *http.Request) {
+	st := a.scrubbedSnapshot()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition", `attachment; filename="fastasiapanel-backup.json"`)
 	enc := json.NewEncoder(w)
@@ -2060,9 +2091,22 @@ var globalNodeSync = nodesync.NewManager("data/nodesync.json")
 
 func (a *App) getNodeSyncStatus(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	rawNodes := globalNodeSync.List()
+	pubNodes := make([]nodesync.NodePublic, 0, len(rawNodes))
+	for _, n := range rawNodes {
+		pubNodes = append(pubNodes, nodesync.NodePublic{
+			ID:       n.ID,
+			Name:     n.Name,
+			Address:  n.Address,
+			Enabled:  n.Enabled,
+			Online:   n.Online,
+			LastSync: n.LastSync,
+			LastErr:  n.LastErr,
+		})
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"queue_size": globalNodeSync.QueueSize(),
-		"nodes":      globalNodeSync.List(),
+		"nodes":      pubNodes,
 	})
 }
 

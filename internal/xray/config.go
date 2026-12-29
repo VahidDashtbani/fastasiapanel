@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -27,7 +28,7 @@ func BuildConfig(st store.State) ([]byte, error) {
 
 	domainStrategy := st.Settings["routing_strategy"]
 	if domainStrategy == "" {
-		domainStrategy = "AsIs"
+		domainStrategy = "IPIfNonMatch"
 	}
 
 	cfg := map[string]any{
@@ -442,6 +443,18 @@ func buildRoutingRules(st store.State) []any {
 		}
 		rules = append(rules, item)
 	}
+
+	defaultOutbound := strings.TrimSpace(st.Settings["default_outbound"])
+	if defaultOutbound == "" {
+		defaultOutbound = "direct"
+	} else if !tags[defaultOutbound] {
+		defaultOutbound = "blocked" // fail-closed if configured default outbound is missing/disabled
+	}
+	rules = append(rules, map[string]any{
+		"type":        "field",
+		"network":     "tcp,udp",
+		"outboundTag": defaultOutbound,
+	})
 	return rules
 }
 
@@ -465,7 +478,11 @@ func buildInbounds(st store.State) []any {
 		if ib.Protocol == "mtproto" || ib.Protocol == "hysteria2" {
 			continue
 		}
-		o, _ := ParseOptions(ib.Raw)
+		o, err := ParseOptions(ib.Raw)
+		if err != nil {
+			log.Printf("xray: skipping inbound %q (%s): invalid options: %v", ib.Tag, ib.ID, err)
+			continue
+		}
 		var active []store.Client
 		for _, c := range st.Clients {
 			if c.InboundID == ib.ID && c.Enable {

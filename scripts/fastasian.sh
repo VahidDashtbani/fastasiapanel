@@ -31,12 +31,23 @@ LOGW() { echo -e "${YELLOW}[WRN]${NC} $*"; }
 LOGE() { echo -e "${RED}[ERR]${NC} $*"; }
 
 load_env() {
-  if [[ -f "${ENV_FILE}" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    source "${ENV_FILE}"
-    set +a
-  fi
+  [[ -f "${ENV_FILE}" ]] || return 0
+  local line key val
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "${line}" || "${line}" == \#* ]] && continue
+    [[ "${line}" == *=* ]] || continue
+    key="${line%%=*}"
+    val="${line#*=}"
+    case "${key}" in
+      FAP_PORT|FAP_BASE_PATH|FAP_BIND|FAP_DB_TYPE|FAP_DB|FAP_PUBLIC_HOST|FAP_TLS_CERT|FAP_TLS_KEY|FAP_SECURE_COOKIES|XRAY_LOCATION_ASSET|PANEL_PORT|WEB_BASE_PATH|SSL_CERT_PATH|SSL_KEY_PATH)
+        val="${val#\"}"; val="${val%\"}"
+        val="${val#\'}"; val="${val%\'}"
+        printf -v "${key}" '%s' "${val}"
+        export "${key}"
+        ;;
+    esac
+  done < "${ENV_FILE}"
 }
 
 save_env_key() {
@@ -381,8 +392,8 @@ update_panel() {
   fi
 
   load_env
-  local backup_tmp="/tmp/fastasia-env-bak.$$"
-  mkdir -p "${backup_tmp}"
+  local backup_tmp
+  backup_tmp="$(mktemp -d /tmp/fastasia-env-bak.XXXXXXXX)" || { LOGE "mktemp failed"; return 1; }
   for f in "${CONF_DIR}/fastasiapanel.env" "${CONF_DIR}/panel.env" "${CONF_DIR}/install-result.env" "${CONF_DIR}/fastasiapanel.db"; do
     [[ -f "$f" ]] && cp -f "$f" "${backup_tmp}/$(basename "$f")"
   done
@@ -402,9 +413,10 @@ update_panel() {
 
   LOGI "Checking latest commit and running update.sh while preserving credentials and database..."
   local update_url="https://raw.githubusercontent.com/VahidDashtbani/fastasiapanel/main/update.sh"
-  local tmp_upd="/tmp/fastasia-update.$$.sh"
+  local tmp_upd
+  tmp_upd="$(mktemp /tmp/fastasia-update.XXXXXXXX.sh)" || { rm -rf "${backup_tmp}"; LOGE "mktemp failed"; return 1; }
   if ! curl -fsSL "${update_url}?v=$(date +%s)" -o "${tmp_upd}" || ! bash "${tmp_upd}"; then
-    rm -f "${tmp_upd}" "${backup_tmp}" -rf 2>/dev/null || true
+    rm -rf "${tmp_upd}" "${backup_tmp}" 2>/dev/null || true
     LOGE "Panel update failed."
     return 1
   fi

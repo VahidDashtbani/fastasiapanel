@@ -12,7 +12,11 @@ import (
 )
 
 func (a *App) listInbounds(w http.ResponseWriter, r *http.Request) {
-	reply(w, http.StatusOK, a.views(a.st.Snapshot(), a.host(r), a.subBaseURL(r)))
+	vs := a.views(a.st.Snapshot(), a.host(r), a.subBaseURL(r))
+	if isAPITokenRequest(r) {
+		vs = redactInboundViews(vs)
+	}
+	reply(w, http.StatusOK, vs)
 }
 
 func inboundFromReq(req inboundReq) (store.Inbound, error) {

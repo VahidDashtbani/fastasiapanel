@@ -121,12 +121,14 @@ func main() {
 	}()
 
 	useTLS := false
+	if (cfg.TLSCert != "") != (cfg.TLSKey != "") {
+		log.Fatal("TLS misconfigured: both FAP_TLS_CERT and FAP_TLS_KEY must be set together")
+	}
 	if cfg.TLSCert != "" && cfg.TLSKey != "" {
 		if _, tlsErr := tls.LoadX509KeyPair(cfg.TLSCert, cfg.TLSKey); tlsErr != nil {
-			log.Printf("WARNING: invalid or unreadable TLS certificate/key (%v); falling back to HTTP", tlsErr)
-		} else {
-			useTLS = true
+			log.Fatalf("invalid or unreadable TLS certificate/key: %v", tlsErr)
 		}
+		useTLS = true
 	}
 	log.Printf("%s v%s listening on %s (tls=%v) path=%q db=%s", "FastAsiaPanel", version, cfg.Listen, useTLS, cfg.BasePath, cfg.DBType)
 	if useTLS {
