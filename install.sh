@@ -7,6 +7,7 @@ REPO="VahidDashtbani/fastasiapanel"
 
 APP_DIR="/usr/local/${APP_NAME}"
 CONFIG_DIR="/etc/${APP_NAME}"
+DATA_DIR="${APP_DIR}/data"
 ENV_FILE="${CONFIG_DIR}/${APP_NAME}.env"
 RESULT_FILE="${CONFIG_DIR}/install-result.env"
 BIN_PATH="/usr/local/bin/${APP_NAME}"
