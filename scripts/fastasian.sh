@@ -40,7 +40,7 @@ load_env() {
     key="${line%%=*}"
     val="${line#*=}"
     case "${key}" in
-      FAP_PORT|FAP_BASE_PATH|FAP_BIND|FAP_DB_TYPE|FAP_DB|FAP_PUBLIC_HOST|FAP_TLS_CERT|FAP_TLS_KEY|FAP_SECURE_COOKIES|XRAY_LOCATION_ASSET|PANEL_PORT|WEB_BASE_PATH|SSL_CERT_PATH|SSL_KEY_PATH)
+      FAP_PORT|FAP_LISTEN|FAP_BASE_PATH|FAP_BIND|FAP_DB_TYPE|FAP_DB|FAP_PUBLIC_HOST|FAP_TLS_CERT|FAP_TLS_KEY|FAP_SECURE_COOKIES|XRAY_LOCATION_ASSET|PANEL_PORT|WEB_BASE_PATH|SSL_CERT_PATH|SSL_KEY_PATH)
         val="${val#\"}"; val="${val%\"}"
         val="${val#\'}"; val="${val%\'}"
         printf -v "${key}" '%s' "${val}"
@@ -55,7 +55,8 @@ save_env_key() {
   local val="$2"
   mkdir -p "${CONF_DIR}"
   touch "${ENV_FILE}"
-  chmod 600 "${ENV_FILE}"
+  chown root:"${APP_NAME:-fastasiapanel}" "${ENV_FILE}" 2>/dev/null || true
+  chmod 640 "${ENV_FILE}"
   local escaped
   escaped=$(printf '%s' "${val}" | sed 's/[&/\]/\\&/g')
   if grep -q "^${key}=" "${ENV_FILE}"; then
@@ -63,6 +64,8 @@ save_env_key() {
   else
     echo "${key}=\"${escaped}\"" >> "${ENV_FILE}"
   fi
+  chown root:"${APP_NAME:-fastasiapanel}" "${ENV_FILE}" 2>/dev/null || true
+  chmod 640 "${ENV_FILE}"
 }
 
 gen_rand_str() {
@@ -222,7 +225,8 @@ restart_panel() {
 
 restart_xray() {
   load_env
-  local port="${FAP_PORT:-2053}"
+  local port="${FAP_PORT:-${FAP_LISTEN##*:}}"
+  port="${port:-2053}"
   local base="${FAP_BASE_PATH:-}"
   if curl -fsS --max-time 4 -X POST "http://127.0.0.1:${port}${base}/api/xray/restart" >/dev/null 2>&1; then
     LOGI "Xray Core restart signal sent via panel API."
@@ -333,6 +337,8 @@ reset_credentials() {
 
   if [[ -f "${ENV_FILE}" ]]; then
     sed -i '/^FAP_ADMIN_USER=/d;/^FAP_ADMIN_PASSWORD=/d' "${ENV_FILE}"
+    chown root:"${APP_NAME:-fastasiapanel}" "${ENV_FILE}" 2>/dev/null || true
+    chmod 640 "${ENV_FILE}"
   fi
   restart_panel
   LOGI "Admin credentials updated."
@@ -511,7 +517,8 @@ apply_panel_tls_env() {
     if [[ -n "${domain_val}" ]]; then
       sed -i "s|^FAP_PUBLIC_HOST=.*|FAP_PUBLIC_HOST=${domain_val}|" "${env_file}"
     fi
-    chmod 600 "${env_file}"
+    chown root:"${APP_NAME:-fastasiapanel}" "${env_file}" 2>/dev/null || true
+    chmod 640 "${env_file}"
   fi
   systemctl restart "${SERVICE_NAME:-fastasiapanel}"
 }
@@ -626,6 +633,8 @@ ssl_menu() {
         local env_file="/etc/fastasiapanel/fastasiapanel.env"
         if [[ -f "${env_file}" ]]; then
           sed -i 's|^FAP_TLS_CERT=.*|FAP_TLS_CERT=|; s|^FAP_TLS_KEY=.*|FAP_TLS_KEY=|; s|^FAP_SECURE_COOKIES=.*|FAP_SECURE_COOKIES=false|' "${env_file}"
+          chown root:"${APP_NAME:-fastasiapanel}" "${env_file}" 2>/dev/null || true
+          chmod 640 "${env_file}"
           systemctl restart "${SERVICE_NAME:-fastasiapanel}"
           LOGI "SSL disabled; panel reverted to HTTP."
         fi
@@ -639,7 +648,8 @@ ssl_menu() {
 
 firewall_menu() {
   load_env
-  local port="${FAP_PORT:-2053}"
+  local port="${FAP_PORT:-${FAP_LISTEN##*:}}"
+  port="${port:-2053}"
   while true; do
     echo ""
     echo -e "${CYAN}--- Firewall (UFW) Management ---${NC}"
