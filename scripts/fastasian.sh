@@ -288,14 +288,16 @@ show_settings() {
     port="${FAP_LISTEN##*:}"
   fi
   port="${port:-2053}"
-  local base="${FAP_BASE_PATH:-/}"
-  [[ -z "${base}" ]] && base="/"
+  local base="${FAP_BASE_PATH:-}"
+  base="${base%/}"
+  [[ "${base}" == "/" ]] && base=""
+  [[ -n "${base}" && "${base}" != /* ]] && base="/${base}"
   local db="${FAP_DB_TYPE:-${FAP_DB:-sqlite}}"
   local user="${FAP_ADMIN_USER:-}"
   if [[ -z "${user}" && -f "${CONF_DIR}/install-result.env" ]]; then
     user="$(grep -E '^PANEL_USERNAME=' "${CONF_DIR}/install-result.env" | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'")"
   fi
-  user="${user:-admin}"
+  user="${user:-(unknown, use reset-admin)}"
   local pass="${FAP_ADMIN_PASSWORD:-${FAP_ADMIN_PASS:-********}}"
 
   echo ""
@@ -303,7 +305,11 @@ show_settings() {
   echo -e "${BOLD}  FastAsiaPanel Configuration & Access Info${NC}"
   echo -e "${CYAN}========================================================${NC}"
   show_status_summary
-  echo -e "  Server IPv4    : ${CYAN}${ip:-unknown}${NC}"
+  if [[ "${ip:-}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || -z "${ip:-}" ]]; then
+    echo -e "  Server IPv4    : ${CYAN}${ip:-unknown}${NC}"
+  else
+    echo -e "  Server Host    : ${CYAN}${ip}${NC}"
+  fi
   echo -e "  Listen Port    : ${YELLOW}${port}${NC}"
   echo -e "  Web Base Path  : ${YELLOW}${base:-/}${NC}"
   echo -e "  Database Type  : ${YELLOW}${db}${NC}"
@@ -317,11 +323,15 @@ show_settings() {
   echo -e "  Admin Username : ${YELLOW}${user}${NC}"
   echo -e "  Admin Password : ${YELLOW}${pass}${NC}"
   local proto="http"
-  if [[ -n "${FAP_TLS_CERT:-}" && -n "${FAP_TLS_KEY:-}" && -s "${FAP_TLS_CERT}" && -s "${FAP_TLS_KEY}" ]]; then
+  if [[ -n "${FAP_TLS_CERT:-}" && -n "${FAP_TLS_KEY:-}" ]]; then
     proto="https"
   fi
   if [[ -n "${ip}" ]]; then
-    echo -e "  Panel URL      : ${GREEN}${proto}://${ip}:${port}${base}/${NC}"
+    local url_host="${ip:-unknown}"
+  if [[ "${url_host}" == *:* && "${url_host}" != \[*\] ]]; then
+    url_host="[${url_host}]"
+  fi
+  echo -e "  Panel URL      : ${GREEN}${proto}://${url_host}:${port}${base}/${NC}"
   fi
   echo -e "${CYAN}========================================================${NC}"
 }
