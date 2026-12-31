@@ -40,7 +40,7 @@ load_env() {
     key="${line%%=*}"
     val="${line#*=}"
     case "${key}" in
-      FAP_PORT|FAP_LISTEN|FAP_BASE_PATH|FAP_BIND|FAP_DB_TYPE|FAP_DB|FAP_PUBLIC_HOST|FAP_TLS_CERT|FAP_TLS_KEY|FAP_SECURE_COOKIES|XRAY_LOCATION_ASSET|PANEL_PORT|WEB_BASE_PATH|SSL_CERT_PATH|SSL_KEY_PATH)
+      FAP_PORT|FAP_LISTEN|FAP_BASE_PATH|FAP_BIND|FAP_DB_TYPE|FAP_DB|FAP_DB_PATH|FAP_XRAY_CONFIG|FAP_PUBLIC_HOST|FAP_TLS_CERT|FAP_TLS_KEY|FAP_SECURE_COOKIES|XRAY_LOCATION_ASSET|PANEL_PORT|WEB_BASE_PATH|SSL_CERT_PATH|SSL_KEY_PATH)
         val="${val#\"}"; val="${val%\"}"
         val="${val#\'}"; val="${val%\'}"
         printf -v "${key}" '%s' "${val}"
@@ -291,7 +291,11 @@ show_settings() {
   local base="${FAP_BASE_PATH:-/}"
   [[ -z "${base}" ]] && base="/"
   local db="${FAP_DB_TYPE:-${FAP_DB:-sqlite}}"
-  local user="${FAP_ADMIN_USER:-admin}"
+  local user="${FAP_ADMIN_USER:-}"
+  if [[ -z "${user}" && -f "${CONF_DIR}/install-result.env" ]]; then
+    user="$(grep -E '^PANEL_USERNAME=' "${CONF_DIR}/install-result.env" | tail -n1 | cut -d= -f2- | tr -d '"' | tr -d "'")"
+  fi
+  user="${user:-admin}"
   local pass="${FAP_ADMIN_PASSWORD:-${FAP_ADMIN_PASS:-********}}"
 
   echo ""
@@ -308,7 +312,7 @@ show_settings() {
     safe_dsn=$(printf '%s' "${FAP_DB_DSN:-${FAP_PG_DSN:-}}" | sed -E 's|(://[^:/@]+:)[^@]+@|\1****@|')
     echo -e "  Postgres DSN   : ${YELLOW}${safe_dsn:-not set}${NC}"
   else
-    echo -e "  SQLite File    : ${YELLOW}${FAP_DB_PATH:-/etc/fastasiapanel/fastasiapanel.db}${NC}"
+    echo -e "  SQLite File    : ${YELLOW}${FAP_DB_PATH:-${DATA_DIR}/fastasiapanel.db}${NC}"
   fi
   echo -e "  Admin Username : ${YELLOW}${user}${NC}"
   echo -e "  Admin Password : ${YELLOW}${pass}${NC}"
