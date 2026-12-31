@@ -368,10 +368,34 @@ collect_user_configuration() {
                 runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "ALTER USER ${pg_user} WITH PASSWORD '${pg_pass}';" >/dev/null 2>&1 || true
                 runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE ${pg_db} OWNER ${pg_user};" >/dev/null 2>&1 || true
                 runuser -u postgres -- psql -v ON_ERROR_STOP=1 -c "GRANT ALL PRIVILEGES ON DATABASE ${pg_db} TO ${pg_user};" >/dev/null 2>&1 || true
+                local hba_file pg_method hba_rule
+                hba_file="$(runuser -u postgres -- psql -t -A -c "SHOW hba_file;" 2>/dev/null || true)"
+                pg_method="$(runuser -u postgres -- psql -t -A -c "SHOW password_encryption;" 2>/dev/null || true)"
+                [[ "${pg_method}" == "scram-sha-256" ]] || pg_method="md5"
+                if [[ -n "${hba_file}" && -f "${hba_file}" ]]; then
+                    if ! grep -Eq "^host[[:space:]]+${pg_db}[[:space:]]+${pg_user}[[:space:]]+127\.0\.0\.1/32[[:space:]]" "${hba_file}"; then
+                        hba_rule="host ${pg_db} ${pg_user} 127.0.0.1/32 ${pg_method}  # FastAsiaPanel"
+                        cp -a "${hba_file}" "${hba_file}.bak.fap" 2>/dev/null || true
+                        if awk -v rule="${hba_rule}" '!done && /^(host|hostssl|hostnossl)[[:space:]]/ { print rule; done=1 } { print } END { if (!done) print rule }' "${hba_file}" > "${hba_file}.new" 2>/dev/null                            && [[ -s "${hba_file}.new" ]]                            && grep -q "# FastAsiaPanel" "${hba_file}.new"                            && cat "${hba_file}.new" > "${hba_file}" 2>/dev/null; then
+                            rm -f "${hba_file}.new" 2>/dev/null || true
+                            runuser -u postgres -- psql -c "SELECT pg_reload_conf();" >/dev/null 2>&1 || systemctl reload postgresql >/dev/null 2>&1 || true
+                            local hba_errs
+                            hba_errs="$(runuser -u postgres -- psql -t -A -c "SELECT count(*) FROM pg_hba_file_rules WHERE error IS NOT NULL;" 2>/dev/null || echo "0")"
+                            if [[ "${hba_errs}" != "0" && -f "${hba_file}.bak.fap" ]]; then
+                                cat "${hba_file}.bak.fap" > "${hba_file}" 2>/dev/null || true
+                                runuser -u postgres -- psql -c "SELECT pg_reload_conf();" >/dev/null 2>&1 || systemctl reload postgresql >/dev/null 2>&1 || true
+                                log_warn "Invalid pg_hba.conf detected after edit; restored backup ${hba_file}.bak.fap."
+                            fi
+                        else
+                            rm -f "${hba_file}.new" 2>/dev/null || true
+                            log_warn "Cannot update ${hba_file}; check disk space, permissions, or SELinux if PostgreSQL login fails."
+                        fi
+                    fi
+                fi
             fi
 
             DB_TYPE="postgres"
-            DB_DSN="postgres://${pg_user}:${pg_pass}@127.0.0.1:5432/${pg_db}?sslmode=disable"
+            DB_DSN="postgres://${pg_user}:${pg_pass}@127.0.0.1:5432/${pg_db}?sslmode=prefer"
             log_info "PostgreSQL configured automatically (user=${pg_user}, db=${pg_db})."
         else
             DB_TYPE="sqlite"
